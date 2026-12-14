@@ -198,6 +198,7 @@ var fixtures = map[string]string{
 		<div style="height:3000px"></div><iframe src="/inner?low" width=400 height=200></iframe><div id=cover style="position:absolute;left:0;top:0;width:600px;height:500px;background:#0a0" onclick="document.title='cover'"></div>`,
 	"/busy":        `<title>Busy</title><input id=k onkeydown="document.title=event.key; setTimeout(() => { for (const t = Date.now(); Date.now() - t < 1200;); }, 5)">`,
 	"/slowtoleave": `<title>Slow to leave</title><form action="/second"><button>Leave</button></form><script>addEventListener("beforeunload", () => { for (const t = Date.now(); Date.now() - t < 300;); })</script>`,
+	"/latefocus":   `<title>Late focus</title><input id=pw autofocus><script>addEventListener("load", () => setTimeout(() => { for (const t = Date.now(); Date.now() - t < 400;); }, 0))</script>`,
 	"/nowhere":     `<title>Nowhere</title><p>old words</p><a href="#here">Here</a><a href="/204">Nothing</a>`,
 	"/blue":        `<body style="margin:0;background:#fff"><button style="display:block;margin:30px;width:120px;height:50px;border:0;background:#00f">Blue</button>`,
 	"/bluein":      `<title>BI</title><body style="margin:0;background:#fff"><div style="height:1200px"></div><iframe src="/blue" width=300 height=200 style="border:0;margin-left:200px"></iframe>`,
@@ -440,7 +441,7 @@ func TestDragAndDrop(t *testing.T) {
 	s.fails(exitTimeout, "#nowhere", "drag", "#a", "#nowhere", "--timeout", "500ms")
 	s.ok("click", "#after")
 	// One given up after the press must not be what the next one meets.
-	s.fails(exitTimeout, "not visible", "drag", "#a", "#hid", "--timeout", "500ms")
+	s.fails(exitTimeout, "not visible", "drag", "#a", "#hid", "--timeout", "3s") // a slow machine is to get as far as the press
 	s.ok("drag", "text:Card", "text:Drop here")
 	s.has("dropped card", "eval", "document.title")
 }
@@ -1889,10 +1890,36 @@ func TestASlowViewerEndsOnTheLastPicture(t *testing.T) {
 	}
 }
 
+// Stopped once, this page is stuck again a moment later, as is one whose loop had yet to
+// start when the person took over.
+func TestAPageThatGetsStuckAgainDoesNotLockThePersonOut(t *testing.T) {
+	s := open(t, "/secret")
+	s.ok("eval", "setInterval(()=>{for(;;);},20);1")
+	time.Sleep(100 * time.Millisecond)
+	p := enter(t)
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	if out := p.do(map[string]any{"session": s.name, "do": "text", "text": "hunter2"}); !strings.Contains(out, "true") {
+		t.Fatal(out)
+	}
+}
+
 func TestAStuckPageDoesNotLockThePersonOut(t *testing.T) {
 	s := open(t, "/secret")
 	s.ok("eval", "setTimeout(()=>{for(;;);},50);1")
 	time.Sleep(100 * time.Millisecond)
+	p := enter(t)
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	if out := p.do(map[string]any{"session": s.name, "do": "text", "text": "hunter2"}); !strings.Contains(out, "true") {
+		t.Fatal(out)
+	}
+	p.do(map[string]any{"session": s.name, "do": "handback"})
+	s.has("7", "eval", "document.querySelector('#pw').value.length")
+}
+
+// A page gives its field the focus when it is first drawn, which can be after it has loaded.
+func TestWhatThePersonTypesFirstIsNotLost(t *testing.T) {
+	s := open(t, "/latefocus")
+	s.ok("eval", "1") // so the page is opened again for the person
 	p := enter(t)
 	p.do(map[string]any{"session": s.name, "do": "take"})
 	if out := p.do(map[string]any{"session": s.name, "do": "text", "text": "hunter2"}); !strings.Contains(out, "true") {

@@ -453,13 +453,6 @@ func (s *session) renew() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	for _, t := range old {
-		for _, sid := range t.sessions() {
-			// A page in an endless loop would not close. Its answer is not waited for:
-			// the list of what is left decides.
-			b.send(sid, "Runtime.terminateExecution", nil)
-		}
-	}
 	first, err := s.newTab(ctx)
 	if err == nil {
 		err = s.only(ctx, b, id, first)
@@ -518,6 +511,20 @@ func (s *session) renew() error {
 // lists no other.
 func (s *session) only(ctx context.Context, b *browser, id string, keep *tab) error {
 	for calm := 0; calm < 2; {
+		s.mu.Lock()
+		left := append([]*tab{}, s.tabs...)
+		s.mu.Unlock()
+		for _, t := range left {
+			if t == keep {
+				continue
+			}
+			for _, sid := range t.sessions() {
+				// A page in an endless loop would not close, and one that was stopped can
+				// start another, so it is told each time round. Its answer is not waited
+				// for: the list of what is left decides.
+				b.send(sid, "Runtime.terminateExecution", nil)
+			}
+		}
 		var r struct {
 			TargetInfos []targetInfo
 		}
@@ -567,7 +574,10 @@ func (t *tab) reopen(to string, emu emulation) error {
 	// A quick page is worth its whole load: the field that takes the first key may come last.
 	c, done := context.WithTimeout(ctx, 2*time.Second)
 	defer done()
-	t.until(c, func() bool { return !t.loading }) //nolint:errcheck // a slow one is shown as it is
+	if t.until(c, func() bool { return !t.loading }) == nil { // a slow one is shown as it is
+		// A field gets its autofocus when the page is first drawn, and a hidden page is not.
+		t.eval(c, "document.hidden || new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))", nil) //nolint:errcheck // same
+	}
 	return nil
 }
 
