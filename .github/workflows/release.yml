@@ -1,0 +1,40 @@
+name: release
+
+# A tag is tested and built here, and becomes a draft that only a person publishes.
+# Nothing is uploaded from a developer's machine.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to create the release
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # another run could have written it, and this one ships
+      - run: ./dist.sh "$TAG"
+      - name: the archive runs and knows its version
+        run: |
+          tar -xzf dist/handwheel_linux_amd64.tar.gz -C "$RUNNER_TEMP" handwheel
+          test "$("$RUNNER_TEMP/handwheel" version)" = "handwheel ${TAG#v}"
+      - name: draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes dist/*

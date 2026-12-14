@@ -10,7 +10,21 @@ It is one Go binary with no dependencies, and it uses the Chrome, Brave, Chromiu
 
 ## Install
 
-You need Go 1.27 and macOS or Linux.
+You need macOS or Linux, and Chrome, Brave, Chromium or Edge.
+Set `target` to `darwin_arm64` for a Mac with Apple silicon, `darwin_amd64` for an Intel Mac, or `linux_arm64` or `linux_amd64`:
+
+```sh
+target=darwin_arm64
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/Abhijeet34/handwheel/releases/latest/download/handwheel_$target.tar.gz" | tar -xz -C ~/.local/bin handwheel
+handwheel install
+```
+
+`~/.local/bin` must be on your `PATH`.
+Each release carries a `checksums.txt`.
+On a Mac, use `curl` as above: the binaries are not signed by Apple's scheme, so macOS refuses one that a browser downloaded.
+
+To build it yourself you need Go 1.27:
 
 ```sh
 git clone https://github.com/Abhijeet34/handwheel.git

@@ -18,6 +18,9 @@ The client may run in a sandbox; the host must not.
 go build -trimpath -o handwheel .
 ```
 
+`./dist.sh v0.1.0` builds the release archives into `dist/`.
+A pushed tag such as `v0.1.0` does the same in CI and leaves a draft release for a person to publish.
+
 ## Test
 
 ```sh
