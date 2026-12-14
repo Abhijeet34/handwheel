@@ -27,6 +27,8 @@ JSON body, answered `{"ok":true}` or `{"ok":false,"error":"..."}`.
 
 - `{"session","do":"take"}`, `"handback"`, `"end"`
 - `{"session","do":"allow","host":"api.example.com:443","why"}`; `why` is the reason shown, and a host since refused for another reason is not allowed
+- `{"session","do":"point","x","y"}` answers `{"ok":true,"ref":"e3","name":"<button> \"Go\""}`: the part of the page there
+- `{"session","do":"comment","ref","name","text"}` gives the agent the person's words with its next result; an empty `ref` is the page as a whole
 - `{"session","do":"keep"}` seals the sign-in of the page on screen; `{"session","do":"forget","host"}` deletes one
 - `{"session","do":"dialog","tab":"<tab id>","yes":true,"text":"what a prompt is answered"}`
 - `{"session","do":"tab","tab":"<tab id>"}`

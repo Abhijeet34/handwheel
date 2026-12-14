@@ -15,7 +15,7 @@ import (
 	"github.com/Abhijeet34/handwheel/internal/cdp"
 )
 
-var reads = words("snap text eval shot log net tabs cookies perf audit")
+var reads = words("data snap text eval shot log net tabs cookies css perf audit")
 
 // one resolves a target without needing it clickable, waiting for it to exist.
 func (t *tab) one(ctx context.Context, target string) (node, error) {
@@ -71,6 +71,71 @@ func doSnap(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 		return api.Failf(api.ExitUsage, "%s is not in the accessibility tree: it is hidden or gone", o.Pos[0])
 	}
 	return err
+}
+
+// changing runs an action and prints what it changed, or the page it led to.
+func (s *session) changing(ctx context.Context, r *api.Reply, do func() error) error {
+	whole := func() (*tab, string, []string, error) {
+		t, err := s.page()
+		if err != nil {
+			return nil, "", nil, err
+		}
+		text, _, err := t.snapshot(ctx, nil, false, false)
+		lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if err == nil {
+			t.was = lines
+		}
+		return t, t.loader, lines, err
+	}
+	from, left, was, err := whole()
+	if err != nil {
+		return err
+	}
+	if err := do(); err != nil {
+		return err
+	}
+	last := ""
+	for began := time.Now(); ; {
+		at, loader, now, err := whole()
+		if err != nil {
+			if ctx.Err() == nil && time.Since(began) < time.Second { // between two pages
+				time.Sleep(50 * time.Millisecond)
+				continue
+			}
+			t := "the page could not be read afterwards; `handwheel snap` tries again"
+			r.Notes = append(r.Notes, t)
+			return nil //nolint:nilerr // the action itself was done, and must not look as if it was not
+		}
+		if at != from || loader != left {
+			r.Page = strings.Join(now, "\n")
+			return nil
+		}
+		r.Page = changes(was, now)
+		// The focus moves at once and what the action does comes later, so a move of the
+		// focus alone does not end the wait, and anything else must hold still first.
+		more := changes(unfocused(was), unfocused(now)) != ""
+		if more && r.Page == last {
+			return nil
+		}
+		last = r.Page
+		if time.Since(began) > 600*time.Millisecond || ctx.Err() != nil {
+			if !more {
+				r.Text = strings.TrimSpace(r.Text + " nothing else changed yet")
+			}
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func unfocused(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimSuffix(l, " focused")
+	}
+	return out
 }
 
 // changes lists the lines only one of two snapshots has, in page order.

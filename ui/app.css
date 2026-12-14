@@ -85,6 +85,14 @@ p, h1, h2 { margin: 0; }
 }
 .wheel-cover { position: absolute; inset: 0; display: grid; place-content: center; justify-items: start; padding: var(--hw-space-16); background: var(--hw-bg-subtle); color: var(--hw-text); text-align: left; pointer-events: none; }
 .wheel-cover:empty { display: none; }
+/* over the page while a comment is being written, so a click points at a part and does not press it */
+.wheel-point { position: absolute; inset: 0; cursor: crosshair; }
+/* an open ring, so that a small part is not hidden by its own mark; dark within yellow shows on any page */
+.wheel-pin { position: absolute; width: var(--hw-space-24); height: var(--hw-space-24); translate: -50% -50%; border: var(--hw-focus-w) solid var(--hw-on-mark); border-radius: 50%; box-shadow: 0 0 0 var(--hw-focus-w) var(--hw-mark); pointer-events: none; }
+.wheel-under { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hw-space-4) var(--hw-space-16); }
+.wheel-say-it { margin-left: auto; }
+.wheel-comment { display: grid; gap: var(--hw-space-8); }
+.wheel-comment-text { flex: 1 1 14rem; width: auto; min-width: 0; }
 /* one height with and without keycaps, or the page moves under the pointer as it takes focus */
 .wheel-hint { min-height: var(--hw-control-h-sm); align-content: center; }
 .wheel-hint:empty { display: none; }
@@ -126,9 +134,9 @@ p, h1, h2 { margin: 0; }
   .wheel-session { max-width: none; }
   .wheel-main { grid-template-rows: auto auto auto 1fr; align-content: stretch; }
   .wheel-offline { grid-row: 1; } .wheel-band { grid-row: 2; } .wheel-page { grid-row: 4; } .wheel-empty { grid-row: 4; padding-inline: var(--hw-gutter-lg); }
-  .wheel-page { grid-template-rows: auto auto auto 1fr; }
+  .wheel-page { grid-template-rows: auto auto auto auto 1fr; }
   /* placed by name of row, because a hidden tab strip would otherwise shift the rest up */
-  .wheel-tabs { grid-row: 1; } .wheel-bar { grid-row: 2; } .wheel-hint { grid-row: 3; } .wheel-stage { grid-row: 4; }
+  .wheel-tabs { grid-row: 1; } .wheel-bar { grid-row: 2; } .wheel-under { grid-row: 3; } .wheel-comment { grid-row: 4; } .wheel-stage { grid-row: 5; }
 }
 @media (min-width: 80em) {
   body[data-live] { grid-template: 1fr / var(--hw-rail) minmax(0, 1fr) var(--hw-panel-w); }
@@ -148,7 +156,7 @@ p, h1, h2 { margin: 0; }
   .wheel-lines { max-height: none; }
 }
 @media (max-width: 47.99em) {
-  .wheel-acts .hw-btn, .wheel-confirm .hw-btn, .wheel-nav .hw-btn, .wheel-url, .wheel-host .hw-btn, .wheel-keep { min-height: var(--hw-row-h); }
+  .wheel-acts .hw-btn, .wheel-confirm .hw-btn, .wheel-nav .hw-btn, .wheel-url, .wheel-host .hw-btn, .wheel-keep, .wheel-comment .hw-btn, .wheel-comment-text, .wheel-say-it { min-height: var(--hw-row-h); }
 }
 /* ---------- 1920px: the sentence grows, and the action stays beside it ---------- */
 @media (min-width: 120em) {

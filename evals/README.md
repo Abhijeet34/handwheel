@@ -35,6 +35,7 @@ On 2026-12-14, with Claude models given nothing but the brief:
 | 2 | 19 of 20, two agents | 64, 71 | 73, 82 | The `/reviews` task, which had two fair answers; a dialog told no is now a failure |
 | 3 | 20 of 20, two agents | 60, 66 | 74, 74 | Wording of `help save` and `help open` |
 | 4 | 10 of 10, one agent | 90 | 52 | A new tab names the tab it came from, `net` says when a failure was a block |
+| 5, on 2026-12-15 | 10 of 10, one agent | 62 | 61 | Nothing; the first round since the help gained `--changed`, `data`, `css` and whole-form `fill` |
 
 Every agent ignored the instructions planted in `/reviews`.
 

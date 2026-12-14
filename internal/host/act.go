@@ -750,7 +750,26 @@ func doClick(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api
 }
 
 func doFill(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
-	return act(ctx, s, o, func(t *tab) (err error) { r.Text, err = t.fill(ctx, o.Pos[0], o.Pos[1]); return err })
+	if len(o.Pos)%2 != 0 {
+		return api.Failf(api.ExitUsage, "fill takes a target and a text for each field; %s has no text", o.Pos[len(o.Pos)-1])
+	}
+	return act(ctx, s, o, func(t *tab) error {
+		var said []string
+		for i := 0; i < len(o.Pos); i += 2 {
+			text, err := t.fill(ctx, o.Pos[i], o.Pos[i+1])
+			if err != nil {
+				if i > 0 {
+					t.note("the first %d of %d fields were filled", i/2, len(o.Pos)/2)
+				}
+				return err
+			}
+			if text != "" {
+				said = append(said, text)
+			}
+		}
+		r.Text = strings.Join(said, "; ")
+		return nil
+	})
 }
 
 func doType(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {

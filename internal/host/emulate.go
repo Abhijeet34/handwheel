@@ -18,6 +18,9 @@ type emulation struct {
 	Mobile       bool
 	Scheme       string
 	ReduceMotion bool
+	Contrast     string
+	Forced       bool
+	Print        bool
 	CPU          float64
 	Offline      bool
 	Net          string
@@ -33,9 +36,16 @@ var lines = map[string][3]float64{"": {0, -1, -1}, "3g": {562.5, 180000, 84375},
 
 var systemPart = regexp.MustCompile(`\([^)]*\)`)
 
-func media(scheme, motion string) map[string]any {
-	return map[string]any{"features": []map[string]string{
-		{"name": "prefers-color-scheme", "value": api.FirstOf(scheme, "light")}, {"name": "prefers-reduced-motion", "value": motion}}}
+func media(e emulation) map[string]any {
+	on := func(yes bool, v string) string {
+		if yes {
+			return v
+		}
+		return ""
+	}
+	return map[string]any{"media": on(e.Print, "print"), "features": []map[string]string{
+		{"name": "prefers-color-scheme", "value": api.FirstOf(e.Scheme, "light")}, {"name": "prefers-reduced-motion", "value": on(e.ReduceMotion, "reduce")},
+		{"name": "prefers-contrast", "value": e.Contrast}, {"name": "forced-colors", "value": on(e.Forced, "active")}}}
 }
 
 func (t *tab) emulate(ctx context.Context, e emulation) error {
@@ -55,16 +65,12 @@ func (t *tab) emulate(ctx context.Context, e emulation) error {
 	if e.Mobile { // a site may choose its layout by this alone
 		phone = strings.Replace(systemPart.ReplaceAllString(t.b.agent, "(Linux; Android 10; K)"), " Safari/", " Mobile Safari/", 1)
 	}
-	motion := ""
-	if e.ReduceMotion {
-		motion = "reduce"
-	}
 	for _, c := range []struct {
 		m string
 		p any
 	}{
 		{"Emulation.setTouchEmulationEnabled", map[string]any{"enabled": e.Mobile}},
-		{"Emulation.setEmulatedMedia", media(e.Scheme, motion)},
+		{"Emulation.setEmulatedMedia", media(e)},
 		{"Emulation.setCPUThrottlingRate", map[string]any{"rate": max(e.CPU, 1)}},
 		{"Network.emulateNetworkConditions", map[string]any{"offline": e.Offline, "latency": lines[e.Net][0], "downloadThroughput": lines[e.Net][1], "uploadThroughput": lines[e.Net][2]}},
 		{"Emulation.setLocaleOverride", map[string]any{"locale": e.Locale}},
@@ -155,5 +161,12 @@ func doEmulate(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *a
 	e.Mobile = e.Mobile || o.Has("mobile")
 	e.ReduceMotion = e.ReduceMotion || o.Has("reduced-motion")
 	e.Offline = e.Offline || o.Has("offline")
+	e.Forced, e.Print = e.Forced || o.Has("forced-colors"), e.Print || o.Has("print")
+	if v, ok := o.Flag["contrast"]; ok {
+		if v != "more" && v != "less" {
+			return api.Failf(api.ExitUsage, "--contrast takes more or less; got %s", v)
+		}
+		e.Contrast = v
+	}
 	return t.emulate(ctx, e)
 }

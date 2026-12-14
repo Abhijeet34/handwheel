@@ -78,8 +78,8 @@ function send(body, quiet) {
   return item.done;
 }
 
-// What the host made of one request: an error in words, or nothing.
-async function post(body) {
+// What the host made of one request. post gives only its error in words, or nothing.
+async function ask(body) {
   try {
     const res = await fetch("ui/do", {
       method: "POST",
@@ -88,11 +88,12 @@ async function post(body) {
       signal: AbortSignal.timeout(20000),
     });
     const answer = await res.json();
-    return answer.ok ? "" : answer.error || "The host refused, and gave no reason.";
+    return answer.ok ? answer : { error: answer.error || "The host refused, and gave no reason." };
   } catch {
-    return "The host did not answer. It may not have done that.";
+    return { error: "The host did not answer. It may not have done that." };
   }
 }
+const post = async (body) => (await ask(body)).error || "";
 
 async function drain() {
   sending = true;
@@ -237,6 +238,7 @@ function draw() {
     $("band").focus();
   }
   keys.hidden = !can || !tab || tab.crashed;
+  $("comment").disabled = !online || !tab || tab.crashed;
   drawHint();
 
   let cover = "";
@@ -477,7 +479,10 @@ function watchFrames() {
 /* ---------- state ---------- */
 
 function pick(id) {
-  if (picked !== id) releaseKeys();
+  if (picked !== id) {
+    releaseKeys();
+    commenting(false);
+  }
   picked = id;
   setText($("error"), "");
   endConfirm(false);
@@ -595,6 +600,58 @@ $("url").addEventListener("blur", () => {
   if (!$("url").dataset.typed || $("url").getAttribute("aria-invalid") === "true") return;
   delete $("url").dataset.typed;
   draw();
+});
+
+/* ---------- a comment for the agent ---------- */
+
+// The part of the page it is about, or nothing for the page as a whole.
+let about = null;
+function drawAbout() {
+  setText($("comment-about"), about ? `About ${about.name}` : "About the page");
+  $("point").replaceChildren();
+  if (!about) return;
+  const pin = el("span", "wheel-pin");
+  pin.style.left = `${about.x / frames.w * 100}%`;
+  pin.style.top = `${about.y / frames.h * 100}%`;
+  $("point").append(pin);
+}
+function commenting(open) {
+  if (open) releaseKeys();
+  about = null;
+  drawAbout();
+  $("comment-form").hidden = $("point").hidden = !open;
+  $("comment").setAttribute("aria-expanded", String(open));
+  if (!open) $("comment-text").value = "";
+}
+$("comment").addEventListener("click", () => {
+  const open = $("comment-form").hidden;
+  commenting(open);
+  if (open) $("comment-text").focus();
+});
+$("comment-no").addEventListener("click", () => { commenting(false); $("comment").focus(); });
+$("comment-form").addEventListener("keydown", (e) => { if (e.key === "Escape") $("comment-no").click(); });
+$("point").addEventListener("click", async (e) => {
+  const r = $("point").getBoundingClientRect();
+  const to = { x: (e.clientX - r.left) / r.width * frames.w, y: (e.clientY - r.top) / r.height * frames.h };
+  const on = picked;
+  setText($("error"), "");
+  const got = await ask({ session: on, do: "point", ...to });
+  if (on !== picked || $("comment-form").hidden) return;
+  if (got.error) setText($("error"), got.error);
+  else {
+    about = { ref: got.ref, name: got.name, ...to };
+    drawAbout();
+    say(`About ${got.name}`);
+  }
+  $("comment-text").focus();
+});
+$("comment-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const ok = await send({ session: picked, do: "comment", ref: about?.ref || "", name: about?.name || "", text: $("comment-text").value });
+  if (!ok) return;
+  say("The agent will read it with its next command.");
+  commenting(false);
+  $("comment").focus();
 });
 
 /* ---------- driving the page ---------- */

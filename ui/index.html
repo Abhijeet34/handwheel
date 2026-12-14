@@ -77,11 +77,24 @@
       <label class="hw-visually-hidden" for="url">Address</label>
       <input class="hw-input wheel-url" id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="error">
     </form>
-    <p class="wheel-hint hw-small" id="hint"></p>
+    <div class="wheel-under">
+      <p class="wheel-hint hw-small" id="hint"></p>
+      <button class="hw-btn hw-btn--quiet wheel-say-it" id="comment" type="button" aria-expanded="false" aria-controls="comment-form">Comment for the agent</button>
+    </div>
+    <form class="wheel-comment" id="comment-form" hidden>
+      <label class="wheel-ask-by" for="comment-text" id="comment-about"></label>
+      <div class="wheel-bar">
+        <input class="hw-input wheel-comment-text" id="comment-text" type="text" maxlength="2000" autocomplete="off" aria-describedby="comment-how">
+        <button class="hw-btn" type="submit">Leave comment</button>
+        <button class="hw-btn hw-btn--quiet" id="comment-no" type="button">Cancel</button>
+      </div>
+      <p class="hw-small" id="comment-how">Click a part of the page to comment on it, or write about the page as a whole. The agent reads it with its next command.</p>
+    </form>
     <div class="wheel-stage" id="stage">
       <div class="wheel-frame" id="frame">
         <img id="shot" alt="" hidden>
         <textarea class="wheel-keys" id="keys" aria-label="Live page. Your keys go to it. Press Shift and Escape to leave." aria-describedby="hint" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
+        <div class="wheel-point" id="point" hidden></div>
         <p class="wheel-cover" id="cover"></p>
       </div>
     </div>

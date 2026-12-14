@@ -10,10 +10,10 @@ The client may run in a sandbox; the host must not.
 - `internal/egress`: which hosts a session may reach, and the proxy that holds it to them.
 - `internal/cdp`: the wire to the browser. `internal/signin`: the sealed store of kept sign-ins. `internal/service`: the launchd install.
 - `internal/host`: everything that drives a browser or serves the console.
-  - `host.go`, `limits.go`, `server.go`, `live.go`, `person.go`: the process, the lists it keeps, its routes, the live picture, what a person may order.
+  - `host.go`, `limits.go`, `server.go`, `live.go`, `person.go`, `comments.go`: the process, the lists it keeps, its routes, the live picture, what a person may order.
   - `session.go`, `takeover.go`, `files.go`, `signin.go`: one agent's browser context, who is driving, its files and sign-ins.
   - `browser.go`, `tab.go`, `page.go`: the browser process, a page's events, navigating and waiting.
-  - `commands.go`, `read.go`, `act.go`, `emulate.go`, `debug.go`: running a command, and every command.
+  - `commands.go`, `read.go`, `act.go`, `emulate.go`, `debug.go`, `styles.go`, `data.go`: running a command, and every command.
   - `snap.go`: the page as text, refs, and finding a target.
 
 A command is declared in `internal/api/commands.go` and done by the function `internal/host/commands.go` names for it.

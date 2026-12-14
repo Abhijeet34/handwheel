@@ -61,8 +61,10 @@ type tab struct {
 	dialog   *dialog              // open, and waiting for the person
 	drags    chan json.RawMessage // what the drag now under way carries
 	mocks    []mock
-	had      [2]int   // console lines and requests seen before the person took the wheel
-	was      []string // the lines of the last whole snapshot, for --changed
+	sheets   map[string]sheet // style sheets, while css asks about them
+	checked  string           // the loader whose check for people has been named
+	had      [2]int           // console lines and requests seen before the person took the wheel
+	was      []string         // the lines of the last whole snapshot, for --changed
 }
 
 type netReq struct {
@@ -92,7 +94,7 @@ func (t *tab) prepare(ctx context.Context, sid string) {
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil}, {"Log.enable", nil},
 		{"Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}},
 		// The same for everyone: not this machine's dark mode, and not its whereabouts.
-		{"Emulation.setEmulatedMedia", media("", "")}, {"Emulation.setGeolocationOverride", nil},
+		{"Emulation.setEmulatedMedia", media(emulation{})}, {"Emulation.setGeolocationOverride", nil},
 		{"Security.enable", nil}, {"Security.setOverrideCertificateErrors", map[string]any{"override": true}},
 		{"Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}},
 		{"Runtime.runIfWaitingForDebugger", nil},
@@ -165,7 +167,11 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			Headers         map[string]string
 			SecurityDetails struct{ Protocol, KeyExchange, KeyExchangeGroup string }
 		}
-		RedirectResponse       *struct{ Status int }
+		RedirectResponse *struct{ Status int }
+		Header           struct {
+			StyleSheetID, SourceURL string
+			StartLine               int
+		}
 		Entry                  struct{ Level, Text, URL string }
 		Message, DefaultPrompt string
 		Args                   []struct {
@@ -276,6 +282,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			return
 		}
 		t.inflight[p.RequestID] = true
+		if kind := peopleCheck(p.Request.URL); kind != "" && p.Type == "Document" && t.checked != t.loader {
+			t.checked = t.loader
+			t.tell("this page has a check for people (%s), which handwheel does not answer; `handwheel ask` a person to do it", kind)
+		}
 		if r := t.request(p.RequestID); r != nil && p.RedirectResponse != nil { // it goes on under the same number
 			r.status, r.end = p.RedirectResponse.Status, p.Timestamp
 		}
@@ -302,6 +312,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		}
 		if r := t.request(p.RequestID); r != nil {
 			r.end, r.err = p.Timestamp, p.ErrorText
+		}
+	case "CSS.styleSheetAdded":
+		if len(t.sheets) < 10000 {
+			t.sheets[p.Header.StyleSheetID] = sheet{p.Header.SourceURL, p.Header.StartLine}
 		}
 	case "Fetch.requestPaused":
 		go t.answerMock(p.RequestID, p.Request.URL, p.ResourceType, p.FrameID, p.Request.Headers["Origin"])

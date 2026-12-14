@@ -38,6 +38,8 @@ func init() { // not a literal, because a command may look up its own usage line
 		"emulate": doEmulate,
 		"mock":    doMock,
 		"cookies": doCookies,
+		"css":     doCSS,
+		"data":    doData,
 		"perf":    doPerf,
 		"audit":   doAudit,
 		"tabs":    doTabs,
@@ -132,7 +134,11 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	}
 	s.mu.Unlock()
 	s.changed()
-	err = runs[c.Args[0]](ctx, s, o, c, &r)
+	if o.Has("changed") && c.Args[0] != "snap" {
+		err = s.changing(ctx, &r, func() error { return runs[c.Args[0]](ctx, s, o, c, &r) })
+	} else {
+		err = runs[c.Args[0]](ctx, s, o, c, &r)
+	}
 	if err != nil && ctx.Err() != nil && !errors.As(err, new(*api.Fail)) {
 		err = ctx.Err()
 	}
@@ -195,7 +201,10 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 		}
 	}
 	if !human {
-		r.Notes = append(late, r.Notes...)
+		s.mu.Lock()
+		r.Notes = append(append(s.comments, late...), r.Notes...)
+		s.comments = nil
+		s.mu.Unlock()
 	}
 	if want, ok := o.Flag["find"]; ok && r.Code == 0 {
 		var hits []string

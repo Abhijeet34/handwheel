@@ -17,10 +17,10 @@ import (
 )
 
 type order struct {
-	Yes                                                             bool
-	Session, Do, Host, Why, Tab, Phase, Button, Key, Code, Text, To string
-	X, Y, DX, DY                                                    float64
-	Clicks, Mods, KeyCode                                           int
+	Yes                                                                        bool
+	Session, Do, Host, Why, Ref, Name, Tab, Phase, Button, Key, Code, Text, To string
+	X, Y, DX, DY                                                               float64
+	Clicks, Mods, KeyCode                                                      int
 }
 
 func (h *host) serveDo(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +36,22 @@ func (h *host) serveDo(w http.ResponseWriter, r *http.Request) {
 	if s != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
+		if o.Do == "point" {
+			s.mu.Lock()
+			t := s.active
+			s.mu.Unlock()
+			if t == nil {
+				answer(w, map[string]any{"ok": false, "error": "no page is open"})
+				return
+			}
+			ref, name, err := t.pointed(ctx, o.X, o.Y)
+			if err != nil {
+				answer(w, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			answer(w, map[string]any{"ok": true, "ref": ref, "name": name})
+			return
+		}
 		err = h.obey(ctx, s, o)
 	}
 	if err != nil {
@@ -65,6 +81,8 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		s.record("human", "You forgot the sign-in for "+o.Host, "", true, 0)
 		h.publishState()
 		return nil
+	case "comment":
+		return s.comment(o.Ref, o.Name, o.Text)
 	case "allow":
 		if _, _, err := net.SplitHostPort(o.Host); err != nil {
 			return errors.New("that is not a host and port")

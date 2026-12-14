@@ -73,6 +73,11 @@ What you type is not written to the log.
 Press "Keep the sign-in" and for 30 days `handwheel open <url> --signed-in` starts any session signed in to that site; the console lists what is kept and forgets it.
 If the agent ran scripts of its own, the pages open again in new tabs first, so that none is left to listen.
 
+### Comment without taking the wheel
+
+Press "Comment for the agent", click a part of the page, and write what should change.
+The agent reads your words, with a ref for that part, in its next result.
+
 ### Limit where an agent can go
 
 ```sh

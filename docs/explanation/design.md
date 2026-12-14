@@ -22,7 +22,7 @@ Each goal has a check that fails when it is missed.
 ## Not goals
 
 - Driving your everyday browser, or reading its sign-ins.
-- Crawling at scale, or getting past bot checks.
+- Crawling at scale, or getting past bot checks and paywalls. A site puts them there on purpose; handwheel names the check and hands the page to a person.
 - Replacing a test framework: there are no assertions, retries or reports.
 - A protocol server. A command line works in every agent that has a shell, and costs no context until it is used.
 

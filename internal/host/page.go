@@ -212,6 +212,24 @@ func botCheck(at string, headers map[string]string) bool {
 	return strings.HasPrefix(at, "https://www.google.com/sorry/")
 }
 
+// peopleCheck names the puzzle a frame holds, if it is one a visitor sees.
+func peopleCheck(at string) string {
+	u, err := url.Parse(at)
+	if err != nil {
+		return ""
+	}
+	host := u.Hostname()
+	switch {
+	case (host == "www.google.com" || host == "www.recaptcha.net") && strings.HasPrefix(u.Path, "/recaptcha/") && strings.HasSuffix(u.Path, "/anchor") && u.Query().Get("size") != "invisible":
+		return "reCAPTCHA"
+	case host == "hcaptcha.com" || strings.HasSuffix(host, ".hcaptcha.com"):
+		return "hCaptcha"
+	case host == "challenges.cloudflare.com":
+		return "Cloudflare Turnstile"
+	}
+	return ""
+}
+
 // until polls a condition over the tab's event state, under its lock.
 func (t *tab) until(ctx context.Context, ok func() bool) error {
 	for {
@@ -376,6 +394,17 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	}
 	for _, p := range ports {
 		s.pol.UseLocal(p)
+	}
+	if v, ok := o.Flag["deny"]; ok {
+		if err := s.pol.Deny(strings.Split(v, ",")); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		eg := s.eg
+		s.mu.Unlock()
+		if eg != nil {
+			eg.HangUp() // a connection made before must pass it too
+		}
 	}
 	if err := s.connect(ctx, headed); err != nil {
 		return err

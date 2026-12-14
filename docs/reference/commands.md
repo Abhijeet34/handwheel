@@ -21,10 +21,11 @@ Refs stop working when the page navigates; run `snap` again.
 
 | Command | What it does |
 |---|---|
-| `open <url> [--new] [--signed-in] [--headed\|--headless] [--allow host,*.host] [--local port,port]` | Opens a page. `--new` uses another tab, `--signed-in` a sign-in a person kept for the site, `--allow` limits the session, `--local` names ports of this machine its pages may call |
+| `open <url> [--new] [--signed-in] [--headed\|--headless] [--allow host,*.host] [--deny host,*.host] [--local port,port]` | Opens a page. `--new` uses another tab, `--signed-in` a sign-in a person kept for the site, `--allow` limits the session, `--deny` keeps hosts out of it (`ads` stands for well-known hosts of adverts, trackers and coin miners), `--local` names ports of this machine its pages may call |
 | `snap [target] [-i] [--changed] [--urls] [--find words]` | Prints the page as text with refs. `-i` keeps only what can be acted on; `--changed` prints what came and went since the last whole `snap`; `--urls` adds link addresses; `--find` keeps the lines holding the words |
 | `text [target] [--find words]` | Prints the plain text, with the text of every visible frame |
-| `shot <file> [--full] [--target t] [--refs]` | Writes a `.png`, `.jpg`, `.webp` or `.pdf`. `--refs` draws each ref on the picture |
+| `data [table] [--find words]` | Lists the tables, and what the page publishes for programs: JSON-LD, its description, its feeds. With a table, prints its rows as CSV |
+| `shot <file> [--full] [--target t] [--refs] [--against earlier.png]` | Writes a `.png`, `.jpg`, `.webp` or `.pdf`. `--refs` draws each ref on the picture; `--against` counts the pixels that differ from an earlier `.png`, and says where |
 | `eval <javascript>` | Runs JavaScript and prints the result |
 | `log [--errors] [--find words]` | Prints console messages |
 | `net [--failed] [--find words]`, `net <number>` | Lists requests, or shows one: its body, and how it was encrypted |
@@ -35,7 +36,7 @@ Refs stop working when the page navigates; run `snap` again.
 | Command | What it does |
 |---|---|
 | `click <target> [--double\|--right] [--accept] [--answer text]` | Clicks. `--accept` agrees to a dialog the click opens, `--answer` fills it in |
-| `fill <target> <text>` | Replaces a field's value, or picks an option |
+| `fill <target> <text> [<target> <text>]...` | Replaces a field's value, or picks an option; with more pairs it fills a whole form |
 | `type <text>` | Types where the focus is |
 | `press <key>` | Presses a key, such as `Enter` or `Control+a` |
 | `drag <target> <target>` | Drags the first onto the second |
@@ -44,12 +45,15 @@ Refs stop working when the page navigates; run `snap` again.
 | `upload <target> <file>...` | Gives files to a file field |
 | `save <number> <file>` | Saves a download the page started |
 | `tab <number>`, `close`, `back`, `forward`, `reload` | As named |
-| `emulate [--size WxH] [--dpr n] [--dark\|--light] [--mobile] [--reduced-motion] [--cpu n] [--offline] [--net 3g\|4g] [--geo lat,lon] [--locale de-DE] [--timezone Europe/Berlin] [--agent words] [--reset]` | Changes what this tab sees, until `--reset` |
+| `emulate [--size WxH] [--dpr n] [--dark\|--light] [--mobile] [--reduced-motion] [--contrast more\|less] [--forced-colors] [--print] [--cpu n] [--offline] [--net 3g\|4g] [--geo lat,lon] [--locale de-DE] [--timezone Europe/Berlin] [--agent words] [--reset]` | Changes what this tab sees, until `--reset` |
+
+Every action from `click` to `upload`, except `scroll`, takes `--changed`: it prints the lines the action added (+) and removed (-), or the whole page it led to, so no `snap` is needed after it.
 
 ## Work on a page
 
 | Command | What it does |
 |---|---|
+| `css <target> [property] [--find words]` | Names the rule that decides each property, with its file and line, and the rules that lost |
 | `perf` | Paint, layout shift, interaction and load times of the page as loaded here, with its slowest requests |
 | `audit [--find words]` | Lists controls and pictures with no name, faint text, and gaps in the document's structure |
 | `cookies [--find words]`, `cookies --clear` | Names the session's cookies, their sites and lifetimes, never their values |
@@ -67,6 +71,12 @@ Refs stop working when the page navigates; run `snap` again.
 - `ask` with no words waits for a person who is already driving.
 - `console` opens the console.
 - `forget <site>` deletes a kept sign-in.
+
+A person can comment on a part of the page in the console, without taking the wheel.
+The agent reads the comment, with a ref for that part, in the notes of its next command.
+
+When a page shows a check for people (reCAPTCHA, hCaptcha or Cloudflare Turnstile), the result says so.
+handwheel does not answer one; `ask` a person to.
 
 A person driving can keep the sign-in of the site on screen.
 For 30 days `open <url> --signed-in` then starts any session signed in to that site or its subdomains.

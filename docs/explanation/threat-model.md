@@ -44,6 +44,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | An agent keeps a sign-in without you | Only the console can keep one, and only while you drive |
 | An agent's made-up answer (`mock`) outlives its tab | It can answer only what a page fetches, never a document or a script, and it counts as a script the agent ran |
 | A page swaps the host you are about to allow | Allow carries the reason you were shown, and is refused if it has changed |
+| A comment of yours lends a page your voice | Your words and the page's own name for the part are quoted apart, and the part is named by its ref |
 | The agent stops the host under you | `stop` is refused while a person drives |
 | A page or agent fills memory or disk | Uploads are read one at a time, a session holds at most 1 GB of files, and notes, logs and blocked hosts are capped |
 
@@ -63,6 +64,7 @@ The risk today is a recording: traffic captured now and decrypted years later.
 - **A kept sign-in serves every agent on this machine** for 30 days, so keep one only for an account you would hand to any of them. The console lists them and forgets them. If the agent changed what a site stored before you signed in, that is kept too.
 - **A password you type and leave in its field** can be read by the agent after you hand back, as it must be able to submit what you typed. Submit the form before you hand back.
 - **Any program on this machine can use a session's proxy** while the session is open, and reach what the session may reach. Chromium takes a proxy's password only by having every request stopped and asked about.
+- **`--deny` is a convenience, not a limit.** The list behind `ads` is short, and an advert served from the page's own host passes.
 - **With `--headed`, pages share your clipboard:** a Copy button in one replaces what you had copied. Without a window the browser has a clipboard of its own.
 - **A program running as you, outside a sandbox,** can read the host's token from `~/.handwheel` and ask the keychain for the sign-in key, as it can read your browser's own files.
   If `handwheel install` was not run, or such a program undoes it, the next host also takes its settings from that program: `HANDWHEEL_ALLOW`, and `HANDWHEEL_OPEN`, which is given the console's key.

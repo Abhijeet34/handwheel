@@ -92,7 +92,9 @@ func (e *Proxy) refuse(w http.ResponseWriter, hostport string, err error) {
 		e.unreachable(w, hostport, err)
 		return
 	}
-	e.blocked(hostport, err.Error())
+	if !errors.Is(err, errDenied) { // what the agent asked for is no news to it, nor a question for the person
+		e.blocked(hostport, err.Error())
+	}
 	http.Error(w, "handwheel blocked "+hostport+": "+err.Error(), http.StatusForbidden)
 }
 

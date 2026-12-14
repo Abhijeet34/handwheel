@@ -23,6 +23,7 @@ import (
 type Policy struct {
 	mu    sync.Mutex
 	allow []string        // host patterns; empty means any public host
+	deny  []string        // host patterns the agent wants kept out
 	extra map[string]bool // host:port a person allowed; true when they knew it was private
 	local map[int]bool    // ports on this machine the agent named itself
 }
@@ -142,6 +143,10 @@ func (p *Policy) Check(ctx context.Context, host string, port int) ([]string, er
 	// own guard on this machine's services. So a page reaches only the ports its
 	// agent opened or named, unless localhost itself is on the list.
 	local := named || p.local[port]
+	if !named && slices.ContainsFunc(p.deny, func(d string) bool { return MatchHost(d, host) }) {
+		p.mu.Unlock()
+		return nil, errDenied
+	}
 	listed := len(p.allow) == 0
 	for _, a := range p.allow {
 		listed = listed || MatchHost(a, host)
@@ -199,6 +204,7 @@ func (p *Policy) Check(ctx context.Context, host string, port int) ([]string, er
 
 var (
 	errNoSuchHost = errors.New("no such host")
+	errDenied     = errors.New("kept out with --deny")
 	errLocal      = errors.New("a port of this machine nobody named; add `--local <port>` to open")
 )
 
@@ -231,9 +237,41 @@ func Common(a, b []string) []string {
 	return both
 }
 
-// Restrict sets the session's list. It can be set once and never widened from
-// the agent's side: text on a page must not be able to talk an agent out of it.
-func (p *Policy) Restrict(hosts []string) error {
+// adverts are hosts that serve adverts, trackers and coin miners and nothing a page
+// needs. A short list of the largest: a full one changes daily and would be out of date here.
+const adverts = `*.doubleclick.net *.googlesyndication.com *.googleadservices.com *.google-analytics.com *.googletagservices.com
+	*.adnxs.com *.adsrvr.org *.amazon-adsystem.com *.criteo.com *.criteo.net *.taboola.com *.outbrain.com *.pubmatic.com
+	*.rubiconproject.com *.openx.net *.casalemedia.com *.scorecardresearch.com *.quantserve.com *.moatads.com *.hotjar.com
+	*.coinhive.com *.coin-hive.com *.crypto-loot.com *.cryptoloot.pro *.coinimp.com *.webminepool.com *.jsecoin.com *.minero.cc`
+
+// Deny keeps hosts out. It only ever takes away, so the agent may add to it.
+func (p *Policy) Deny(hosts []string) error {
+	var named []string
+	for _, h := range hosts {
+		if strings.TrimSpace(h) == "ads" {
+			named = append(named, strings.Fields(adverts)...)
+		} else {
+			named = append(named, h)
+		}
+	}
+	list, err := patterns("--deny", named)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.deny)+len(list) > 1000 {
+		return api.Failf(api.ExitUsage, "this session keeps out %d hosts already; the most is 1000", len(p.deny))
+	}
+	for _, h := range list { // an agent may say the same with every open
+		if !slices.Contains(p.deny, h) {
+			p.deny = append(p.deny, h)
+		}
+	}
+	return nil
+}
+
+func patterns(option string, hosts []string) ([]string, error) {
 	var list []string
 	for _, h := range hosts {
 		h = CleanHost(strings.TrimSpace(h))
@@ -241,12 +279,22 @@ func (p *Policy) Restrict(hosts []string) error {
 			continue
 		}
 		if strings.ContainsAny(h, "/ ") || strings.Contains(strings.TrimPrefix(h, "*."), "*") {
-			return api.Failf(api.ExitUsage, "--allow takes hosts such as example.com or *.example.com; got %s", h)
+			return nil, api.Failf(api.ExitUsage, "%s takes hosts such as example.com or *.example.com; got %s", option, h)
 		}
 		list = append(list, h)
 	}
 	if len(list) == 0 {
-		return api.Failf(api.ExitUsage, "--allow needs at least one host")
+		return nil, api.Failf(api.ExitUsage, "%s needs at least one host", option)
+	}
+	return list, nil
+}
+
+// Restrict sets the session's list. It can be set once and never widened from
+// the agent's side: text on a page must not be able to talk an agent out of it.
+func (p *Policy) Restrict(hosts []string) error {
+	list, err := patterns("--allow", hosts)
+	if err != nil {
+		return err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

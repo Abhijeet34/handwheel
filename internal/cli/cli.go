@@ -126,6 +126,8 @@ func (p Program) Run(args []string, in io.Reader, out, errw io.Writer) int {
 func (c *client) one(args []string) int {
 	req := api.Call{Session: c.session, Args: args}
 	var dest string
+	var against []byte
+	var err error
 	// This side touches the caller's files, so a sandboxed agent reads and writes
 	// only what its own sandbox allows.
 	switch {
@@ -145,6 +147,14 @@ func (c *client) one(args []string) int {
 		if v, ok := api.Commands[args[0]]; ok {
 			if o, err := api.Parse(args[1:], v.Flags); err == nil && len(o.Pos) == v.Max {
 				dest = o.Pos[v.Max-1]
+				if was := o.Flag["against"]; was != "" { // read first, as it may be the file this one replaces
+					if filepath.Ext(dest) != ".png" {
+						return c.print(args, &api.Reply{Code: api.ExitUsage, Text: "--against compares .png files; give this one that ending"})
+					}
+					if against, err = os.ReadFile(was); err != nil {
+						return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
+					}
+				}
 				if st, err := os.Stat(filepath.Dir(dest)); err != nil || !st.IsDir() {
 					return c.print(args, &api.Reply{Code: api.ExitUsage, Text: "there is no folder " + filepath.Dir(dest)})
 				}
@@ -169,11 +179,18 @@ func (c *client) one(args []string) int {
 	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
 		return c.print(args, &api.Reply{Code: api.ExitHost, Text: "the host stopped while answering; run the command again"})
 	}
+	differs := ""
+	if r.Code == 0 && against != nil {
+		if differs, err = compare(against, r.File); err != nil {
+			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
+		}
+		differs = "; " + differs
+	}
 	if r.Code == 0 && dest != "" {
 		if err := writeFile(dest, r.File); err != nil {
 			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
 		}
-		r.Text = fmt.Sprintf("%s %d bytes", dest, len(r.File))
+		r.Text = fmt.Sprintf("%s %d bytes%s", dest, len(r.File), differs)
 	}
 	r.File = nil
 	return c.print(args, &r)
