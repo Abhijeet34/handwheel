@@ -38,9 +38,9 @@ const probe = `function () {
   }
   let hit = document.elementFromPoint(x, y)
   while (hit && hit.shadowRoot) { const h = hit.shadowRoot.elementFromPoint(x, y); if (!h || h === hit) break; hit = h }
-  for (let n = hit; n; n = n.parentNode || n.host) if (n === el) return { i }
+  for (let n = hit; n; n = n.parentNode || n.host) if (n === el) return { i, framed: parent !== self }
   const label = hit && hit.closest && hit.closest('label')
-  if (label && label.control === el) return { i }
+  if (label && label.control === el) return { i, framed: parent !== self }
   if (!hit) return { wait: 'it is outside the visible page' }
   const c = typeof hit.className === 'string' && hit.className.trim() ? '.' + hit.className.trim().split(/\s+/)[0].slice(0, 40) : ''
   return { wait: 'it is covered by <' + hit.localName + (hit.id ? '#' + hit.id : c) + '>' }
@@ -64,6 +64,7 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 				Wait   string
 				Gone   bool
 				Option bool
+				Framed bool
 			}
 			err = t.on(ctx, n, probe, &p)
 			if err == nil && p.Option {
@@ -84,7 +85,13 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 					moving := !still || math.Abs(at.x-last.x) >= 1 || math.Abs(at.y-last.y) >= 1
 					last, still, err = at, true, errMoving
 					if !moving {
-						why := t.overFrame(ctx, n.sid, at)
+						why := ""
+						if p.Framed {
+							why = t.overInner(ctx, n, at)
+						}
+						if why == "" {
+							why = t.overFrame(ctx, n.sid, at)
+						}
 						if why == "" {
 							return n, at, nil
 						}
@@ -147,6 +154,44 @@ const clear = `function (x, y) {
   if (!hit || hit === this) return ''
   return 'its frame is covered by <' + hit.localName + (hit.id ? '#' + hit.id : '') + '>'
 }`
+
+// overInner says what covers a point of a frame that shares its parent's process, or
+// nothing. The browser is asked, because the frame sees only itself.
+func (t *tab) overInner(ctx context.Context, n node, p point) string {
+	// The point of the page, which may be scrolled, and not of the window.
+	var m struct {
+		CSSVisualViewport struct{ PageX, PageY, ClientWidth, ClientHeight float64 }
+	}
+	if err := t.b.call(ctx, n.sid, "Page.getLayoutMetrics", nil, &m); err != nil {
+		return "its frame does not answer"
+	}
+	if v := m.CSSVisualViewport; p.x < 0 || p.y < 0 || p.x >= v.ClientWidth || p.y >= v.ClientHeight {
+		t.b.call(ctx, n.sid, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": n.backend}, nil) //nolint:errcheck // the next look decides
+		return "its frame is outside the visible page"
+	}
+	var hit struct{ BackendNodeID int64 }
+	if err := t.b.call(ctx, n.sid, "DOM.getNodeForLocation", map[string]any{"x": int(p.x + m.CSSVisualViewport.PageX), "y": int(p.y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
+		return "its frame is outside the visible page"
+	}
+	if t.together(ctx, n, node{n.sid, hit.BackendNodeID}) {
+		return "" // what covers it inside its own frame, the probe has seen
+	}
+	name := "something"
+	t.on(ctx, node{n.sid, hit.BackendNodeID}, "function () { const e = this.nodeType === 1 ? this : this.parentElement; return '<' + e.localName + (e.id ? '#' + e.id : '') + '>' }", &name) //nolint:errcheck // it is covered, whatever by
+	return "its frame is covered by " + name
+}
+
+// together says whether two elements are in one frame. The browser refuses to
+// hand an element of one frame to a function of another, which is the answer too.
+func (t *tab) together(ctx context.Context, a, b node) bool {
+	var x, y struct{ Object remote }
+	var r evalReply
+	return t.b.call(ctx, a.sid, "DOM.resolveNode", map[string]any{"backendNodeId": a.backend, "objectGroup": "hw"}, &x) == nil &&
+		t.b.call(ctx, b.sid, "DOM.resolveNode", map[string]any{"backendNodeId": b.backend, "objectGroup": "hw"}, &y) == nil &&
+		t.b.call(ctx, a.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function (e) { return e.ownerDocument === this.ownerDocument }",
+			"objectId": x.Object.ObjectID, "arguments": []map[string]any{{"objectId": y.Object.ObjectID}}, "returnByValue": true}, &r) == nil &&
+		string(r.Result.Value) == "true"
+}
 
 // overFrame says what covers a point of an out-of-process frame, or nothing.
 func (t *tab) overFrame(ctx context.Context, sid string, p point) string {
@@ -596,14 +641,25 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 		if n.sid != t.sid {
 			return nil, failf(exitUsage, "%s is inside another site's frame; take the whole page", target)
 		}
-		var box struct{ X, Y, W, H float64 }
-		if err := t.on(ctx, n, `function () { const r = this.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height } }`, &box); err != nil {
+		// Measured by the browser: an element in a frame knows its place in that frame only.
+		var q struct{ Quads [][]float64 }
+		var at [2]float64
+		if err := t.call(ctx, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q); err != nil && ctx.Err() != nil {
 			return nil, err
 		}
-		if box.W < 1 || box.H < 1 {
+		if err := t.eval(ctx, "[scrollX, scrollY]", &at); err != nil {
+			return nil, err
+		}
+		l, u, r, b := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
+		for _, c := range q.Quads {
+			for i := 0; i < 8; i += 2 {
+				l, r, u, b = min(l, c[i]), max(r, c[i]), min(u, c[i+1]), max(b, c[i+1])
+			}
+		}
+		if r-l < 1 || b-u < 1 {
 			return nil, failf(exitUsage, "%s is not visible", target)
 		}
-		p["clip"] = map[string]any{"x": box.X, "y": box.Y, "width": box.W, "height": box.H, "scale": 1}
+		p["clip"] = map[string]any{"x": l + at[0], "y": u + at[1], "width": r - l, "height": b - u, "scale": 1}
 		p["captureBeyondViewport"] = true
 	} else if full {
 		var m struct {

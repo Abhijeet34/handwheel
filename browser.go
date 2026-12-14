@@ -92,11 +92,16 @@ func startBrowser(ctx context.Context, headed bool) (*browser, error) {
 	}
 	outR, outW, err := os.Pipe()
 	if err != nil {
+		inR.Close()
+		inW.Close()
 		return nil, err
 	}
 	cmd.ExtraFiles = []*os.File{inR, outW} // descriptors 3 and 4, the pair the pipe flag reads
 	if err := cmd.Start(); err != nil {
-		os.RemoveAll(dir)
+		for _, f := range []*os.File{inR, inW, outR, outW} {
+			f.Close()
+		}
+		os.RemoveAll(dir) //nolint:errcheck // the start's own error is the one to report
 		return nil, fmt.Errorf("cannot start %s: %w", bin, err)
 	}
 	inR.Close()

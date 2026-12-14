@@ -146,8 +146,8 @@ func (p *policy) check(ctx context.Context, host string, port int) ([]string, er
 	}
 	self, link := ownNets()
 	for _, ip := range ips {
-		ip = ip.Unmap()
-		if slices.Contains(self, ip) && denied(port) {
+		ip = ip.Unmap().WithZone("")                                           // no network holds an address with a zone
+		if (slices.Contains(self, ip) || ip.IsUnspecified()) && denied(port) { // the unspecified address is dialled as this machine
 			return nil, fmt.Errorf("port %d controls a browser", port)
 		}
 		if slices.Contains(self, ip) && !private {

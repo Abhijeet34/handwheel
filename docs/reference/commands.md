@@ -40,7 +40,7 @@ Refs stop working when the page navigates; run `snap` again.
 | `press <key>` | Presses a key, such as `Enter` or `Control+a` |
 | `drag <target> <target>` | Drags the first onto the second |
 | `hover <target>`, `check <target>`, `uncheck <target>` | As named |
-| `scroll up\|down\|top\|bottom\|<target>` | Scrolls |
+| `scroll up\|down\|top\|bottom\|<target>` | Scrolls the page or, in an application that fills the window, the largest part of it that scrolls |
 | `upload <target> <file>...` | Gives files to a file field |
 | `save <number> <file>` | Saves a download the page started |
 | `tab <number>`, `close`, `back`, `forward`, `reload` | As named |
@@ -58,10 +58,12 @@ Refs stop working when the page navigates; run `snap` again.
 ## Wait
 
 `wait <target> [--gone]`, `wait --text <words>`, `wait --url <part>` and `wait --idle` each end as soon as they are true.
+`--text` looks where `text` does, in every visible frame.
 
 ## Work with a person
 
-- `ask "<what they should do>"` opens the console with your request and waits up to 10 minutes, or `--timeout`, for the person to hand back.
+- `ask "<what they should do>"` opens the console with your request, unless one is open already, and waits up to 10 minutes, or `--timeout`, for the person to hand back.
+  What the pages logged and loaded while the person drove is left out of `log` and `net`.
 - `ask` with no words waits for a person who is already driving.
 - `console` opens the console.
 - `forget <site>` deletes a kept sign-in.

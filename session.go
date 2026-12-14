@@ -213,7 +213,7 @@ func (s *session) onBlocked(hostport, why string) {
 	}
 	s.record("blocked", hostport+": "+why, hostport, false, 0)
 	if t != nil {
-		t.note("blocked %s: %s", hostport, why)
+		t.note("blocked %q: %s", hostport, why)
 	}
 }
 
@@ -396,6 +396,11 @@ func (s *session) take() {
 	}
 	clean := make(chan struct{})
 	s.human, s.back, s.clean = true, make(chan struct{}), clean
+	for _, t := range s.tabs {
+		t.mu.Lock()
+		t.had = [2]int{t.dropped + len(t.console), t.netGone + len(t.net)}
+		t.mu.Unlock()
+	}
 	if s.stop != nil {
 		s.stop()
 	}
@@ -481,6 +486,7 @@ func (s *session) renew() error {
 		t := first
 		if i > 0 {
 			if t, err = s.newTab(ctx); err != nil {
+				s.record("note", fmt.Sprintf("%d of your pages did not open again", len(old)-i), "", false, 0)
 				break
 			}
 		}
@@ -609,7 +615,7 @@ func (s *session) handback() {
 	s.human, s.ask, s.last = false, "", time.Now()
 	for _, t := range s.tabs { // what happened while the person drove is theirs
 		t.mu.Lock()
-		t.notes = nil
+		t.drop()
 		t.mu.Unlock()
 	}
 	s.turns++
@@ -647,6 +653,11 @@ func (s *session) request(ctx context.Context, what string) error {
 		s.mu.Unlock()
 		s.changed()
 	}()
+	if what != "" {
+		if err := s.h.summon(); err != nil {
+			return failf(exitHost, "%v, so nobody can see the request", err)
+		}
+	}
 	for {
 		s.mu.Lock()
 		human, back, ended, turned := s.human, s.back, s.ended, s.turns != turns

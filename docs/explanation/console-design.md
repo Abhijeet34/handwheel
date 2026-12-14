@@ -86,7 +86,7 @@ Components used: button, badge, callout, text field, code, empty state, inline c
 
 - "Agent is driving", "Agent is waiting for you", "You are driving".
 - "Take the wheel", "Hand it back".
-- A request is introduced by "The agent asks", so a page's words cannot pass for the console's.
+- A request is introduced by "The agent asks", and a page's question by "The page at example.com asks", so a page's words cannot pass for the console's or for another site's.
 
 ## What the critique changed
 
@@ -114,6 +114,14 @@ The ones that changed the design:
 - Widths were in pixels, so large text broke the columns; they are in em.
 - A host blocked in another session was silent; the rail says so now. It is not counted as "waiting for you", because most blocked hosts are trackers.
 - Ending a session showed the next one without a word; the page names both, and the question names the session it would end.
+
+A third look on 2026-12-14, at every state in both themes, changed three things:
+
+- A blocked host said "Blocked 1 time" however often it was tried, because the host reports each once.
+  It now gives the reason, which is what decides: a private network address is another matter than a name left off the list.
+- The console is often a tab behind others, and its icon was blank.
+  A yellow disc now asks for you, a full one is you driving, and a ring is the agent.
+- A page's question did not say which site asked, and it can come from a tab that is not in view.
 
 ## Known limits
 

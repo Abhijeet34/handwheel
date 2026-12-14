@@ -31,10 +31,11 @@ The code it describes is `proxy.go`, `host.go`, `session.go` and `browser.go`.
 | The agent widens its own limit | A list is set once; it outlives `end` and the host itself, until a day after its last use. It never goes past `HANDWHEEL_ALLOW`. A wider one is refused with exit 6, and a narrower one ends the connections already open |
 | A public name leads to this machine or its network | The machine's own addresses, and the networks it sits on, count as private. With IPv6 they are public addresses |
 | A page writes text that looks like the tool's | Page text sits between marks made new for each reply, or in quotes; control characters and look-alike marks are removed |
+| A page hides instructions in characters nobody sees | Unicode tags, the extra variation selectors and marks that turn the direction of text are left out of every reply. The joiners that real scripts and emoji need stay |
 | The agent uses handwheel to read a file its sandbox denies | `file:` pages are refused, and uploads and saves are read and written by the client, with the agent's own rights |
 | A website calls the host | Every request needs a secret token or cookie, a known `Host`, and for the console a header a form cannot send |
 | The agent opens the console as if it were you | The host opens it itself, with a key that works once and is never printed; a key that arrives twice signs every console out |
-| The agent sees what you type or where you are | While you drive its commands are refused, a command caught halfway returns nothing from the page, and addresses, titles and notes are kept from it |
+| The agent sees what you type or where you are | While you drive its commands are refused, a command caught halfway returns nothing from the page, and addresses, titles, notes and the time of each key are kept from it. What the pages logged and loaded meanwhile is not handed over afterwards |
 | The agent leaves a script behind to listen | If it ran any in the session, taking the wheel closes every tab, removes background workers, and opens the pages again in new tabs before your first key reaches one |
 | A frame claims the keyboard | Where the focus is gets asked outside the page's own scripts |
 | A page asks you something while you drive | Its question is shown to you and waits for your answer; the agent cannot answer it |
@@ -60,6 +61,7 @@ The risk today is a recording: traffic captured now and decrypted years later.
 - **A kept sign-in serves every agent on this machine** for 30 days, so keep one only for an account you would hand to any of them. The console lists them and forgets them. If the agent changed what a site stored before you signed in, that is kept too.
 - **With `--headed`, pages share your clipboard:** a Copy button in one replaces what you had copied. Without a window the browser has a clipboard of its own.
 - **A program running as you, outside a sandbox,** can read the host's token from `~/.handwheel` and ask the keychain for the sign-in key, as it can read your browser's own files.
+  If `handwheel install` was not run, or such a program undoes it, the next host also takes its settings from that program: `HANDWHEEL_ALLOW`, and `HANDWHEEL_OPEN`, which is given the console's key.
 - **An agent that controls your desktop or your everyday browser** can press the console's buttons.
 - **One agent can open every session slot,** 32 of them, and so keep others waiting until they go idle.
 - **A site can still work against you** if the agent changed something on it that the site itself plays back, such as a saved script on a page it controls.

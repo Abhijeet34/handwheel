@@ -96,7 +96,7 @@ func run(args []string, in io.Reader, out, errw io.Writer) int {
 		}
 		return exitBug
 	}
-	if _, ok := verbs[rest[0]]; ok && len(rest) > 1 && (rest[1] == "--help" || rest[1] == "-h") {
+	if _, ok := verbs[rest[0]]; (ok || hosts[rest[0]] != "") && len(rest) > 1 && (rest[1] == "--help" || rest[1] == "-h") {
 		return explain(out, errw, rest[0])
 	}
 	switch rest[0] {
@@ -133,7 +133,7 @@ func run(args []string, in io.Reader, out, errw io.Writer) int {
 	case "status":
 		return c.status()
 	case "console":
-		res, err := request(http.MethodPost, "/v1/console", nil)
+		res, err := request(http.MethodPost, "/v1/console", nil, true)
 		if err != nil {
 			return say(err)
 		}
@@ -158,7 +158,25 @@ func run(args []string, in io.Reader, out, errw io.Writer) int {
 	return c.one(rest)
 }
 
+// hosts explains the commands that concern the host or the session, not a page.
+var hosts = map[string]string{
+	"run":       "run [file]\nReads one command a line, without the word handwheel, from the file or standard input.\nIt skips empty lines and # comments, and stops at the first command that fails.",
+	"end":       "end\nCloses the session with its tabs, its downloads and the sign-ins nobody kept.",
+	"status":    "status\nSays who is driving your session and where it is. Other sessions are only counted.",
+	"console":   "console\nOpens the console in the person's browser. To ask them for something, use ask.",
+	"forget":    "forget <site>\nDeletes the sign-in a person kept for that site.",
+	"host":      "host [--allow host,*.host]\nRuns the host in the foreground. --allow limits every session, as HANDWHEEL_ALLOW does.",
+	"stop":      "stop [--force]\nStops the host. --force does so while other sessions are open, never while a person drives.",
+	"install":   "install\nHas macOS start the host when a command needs it, so an agent in a sandbox can use it.\nRun it once, outside the sandbox.",
+	"uninstall": "uninstall\nTakes away what install set up.",
+	"version":   "version\nPrints the version.",
+}
+
 func explain(out, errw io.Writer, name string) int {
+	if h := hosts[name]; h != "" {
+		fmt.Fprintf(out, "handwheel %s\n", h)
+		return 0
+	}
 	v, ok := verbs[name]
 	if !ok {
 		fmt.Fprintf(errw, "handwheel: there is no page for %s; `handwheel help` lists the commands\n", name)
@@ -179,10 +197,11 @@ func (c *client) one(args []string) int {
 	// only what its own sandbox allows.
 	switch {
 	case args[0] == "upload" && len(args) > 2:
-		for _, p := range args[2:] {
-			if strings.HasPrefix(p, "--") {
-				continue
-			}
+		o, err := parseArgs(args[1:], verbs["upload"].flags)
+		if err != nil {
+			return c.print(args, &reply{Code: exitUsage, Text: err.Error()})
+		}
+		for _, p := range o.pos[min(1, len(o.pos)):] {
 			b, err := os.ReadFile(p)
 			if err != nil {
 				return c.print(args, &reply{Code: exitUsage, Text: err.Error()})
@@ -203,7 +222,7 @@ func (c *client) one(args []string) int {
 	if err != nil {
 		return c.print(args, &reply{Code: exitBug, Text: err.Error()})
 	}
-	res, err := request(http.MethodPost, "/v1/run", body)
+	res, err := request(http.MethodPost, "/v1/run", body, true)
 	if err != nil {
 		code := exitBug
 		var f *fail
@@ -261,7 +280,24 @@ func printable(s string) string {
 	}, s)
 }
 
+// visible leaves out what a person cannot see and an agent would still read: the
+// Unicode tags and extra variation selectors, which can spell out a hidden message, and
+// the marks that turn the direction of text, which can make a line read otherwise than
+// it says. Of real text only the flags of England, Scotland and Wales lose by it.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 0xE0000 && r <= 0xE0FFF || r >= 0x202A && r <= 0x202E || r >= 0x2066 && r <= 0x2069 {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (c *client) print(args []string, r *reply) int {
+	r.Text, r.Page, r.Title = visible(r.Text), visible(r.Page), visible(r.Title)
+	for i, n := range r.Notes {
+		r.Notes[i] = visible(n)
+	}
 	if c.json {
 		json.NewEncoder(c.out).Encode(r) //nolint:errcheck // a closed pipe has no reader to tell
 		return r.Code
@@ -385,7 +421,9 @@ func splitWords(line string) ([]string, error) {
 
 var httpClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
-func request(method, path string, body []byte) (*http.Response, error) {
+// request asks the host, and starts one if none is there and start allows it: to ask
+// after a host that is stopping must not bring up the next.
+func request(method, path string, body []byte, start bool) (*http.Response, error) {
 	started := false
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -407,6 +445,8 @@ func request(method, path string, body []byte) (*http.Response, error) {
 			}
 		} else if !errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, failf(exitHost, "the host did not answer: %v", err)
+		} else if !start {
+			return nil, failf(exitHost, "the host is not running")
 		} else if !started {
 			started = true
 			if err := spawn(); err != nil {
@@ -458,7 +498,7 @@ func running() bool {
 }
 
 func (c *client) fetchStatus() (pid int, sessions []sessionState, browsers []string, others int, err error) {
-	res, err := request(http.MethodGet, "/v1/status?"+url.Values{"session": {c.session}}.Encode(), nil)
+	res, err := request(http.MethodGet, "/v1/status?"+url.Values{"session": {c.session}}.Encode(), nil, false)
 	if err != nil {
 		return 0, nil, nil, 0, err
 	}
@@ -482,6 +522,12 @@ func (c *client) status() int {
 	if err != nil {
 		fmt.Fprintln(c.err, "handwheel:", err)
 		return exitHost
+	}
+	for i := range sessions {
+		for j := range sessions[i].Tabs {
+			t := &sessions[i].Tabs[j]
+			t.URL, t.Title = visible(t.URL), visible(t.Title)
+		}
 	}
 	if c.json {
 		json.NewEncoder(c.out).Encode(map[string]any{"pid": pid, "sessions": sessions, "others": others, "browsers": browsers}) //nolint:errcheck // as in print
@@ -518,7 +564,7 @@ func (c *client) stop(force bool) int {
 	if force {
 		q.Set("force", "1")
 	}
-	res, err := request(http.MethodPost, "/v1/stop?"+q.Encode(), nil)
+	res, err := request(http.MethodPost, "/v1/stop?"+q.Encode(), nil, false)
 	if err != nil {
 		fmt.Fprintln(c.err, "handwheel:", err)
 		return exitHost

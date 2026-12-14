@@ -9,7 +9,7 @@ const BUTTONS = ["left", "middle", "right"];
 
 const opened = Date.now(); // older lines are history, and are not announced
 const logs = new Map(); // session id -> [line]
-const blocked = new Map(); // session id -> host -> what was refused; outlives the lines cut from the log
+const blocked = new Map(); // session id -> host -> why and when it was refused; outlives the lines cut from the log
 let sessions = [];
 let picked = decodeURIComponent(location.hash.slice(1));
 let online = false;
@@ -36,6 +36,18 @@ function say(text) {
 }
 function hostOf(url) {
   try { return new URL(url).host || url; } catch { return url; }
+}
+// The console is often a tab behind others, so its icon says what the band would: a
+// yellow disc asks for you, a full one is you driving, a ring is the agent.
+const ICONS = {
+  ask: '<circle cx="16" cy="16" r="13" fill="#ffdd00" stroke="#1a1917" stroke-width="4"/>',
+  you: '<circle cx="16" cy="16" r="13" fill="#1a1917" stroke="#fcfbf8" stroke-width="3"/>',
+  agent: '<circle cx="16" cy="16" r="11" fill="none" stroke="#85827a" stroke-width="5"/>',
+};
+function drawIcon(which) {
+  const svg = which ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${ICONS[which]}</svg>` : "";
+  const href = svg ? "data:image/svg+xml," + encodeURIComponent(svg) : "data:,";
+  if ($("icon").getAttribute("href") !== href) $("icon").setAttribute("href", href);
 }
 const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB");
 
@@ -179,6 +191,7 @@ function draw() {
   drawRail();
   if (!s) {
     document.title = closed ? "Closed: Handwheel" : "Handwheel";
+    drawIcon("");
     return;
   }
 
@@ -186,6 +199,7 @@ function draw() {
   const sentence = !online ? "Connection lost" : human ? "You are driving" : s.ask ? "Agent is waiting for you" : "Agent is driving";
   const asking = sessions.filter((x) => x.ask && x.holder !== "human").length;
   document.title = `${asking ? `(${asking}) ` : ""}${sentence}: ${s.name || s.id}`;
+  drawIcon(!online ? "" : asking ? "ask" : human ? "you" : "agent");
   setText($("holder"), sentence);
   setText($("about"), online ? aboutText(s) : `${human ? "You were" : "The agent was"} driving ${s.name || s.id}.`);
   setText($("take"), human ? "Hand it back" : "Take the wheel");
@@ -256,12 +270,15 @@ function drawDialog(s) {
     if (had) $("band").focus();
     return;
   }
+  // It may come from a tab behind the one in view, so it is named as a browser would.
+  const by = `The page at ${hostOf(s.tabs.find((t) => t.id === d.tab)?.url || "") || "an empty address"} asks`;
+  setText($("dialog-by"), by);
   setText($("dialog-text"), d.text);
   $("dialog-in").hidden = d.kind !== "prompt";
   $("dialog-in").value = d.hint;
   $("dialog-no").hidden = d.kind === "alert";
   releaseKeys();
-  say(`The page asks: ${d.text}`);
+  say(`${by}: ${d.text}`);
   (d.kind === "prompt" ? $("dialog-in") : $("dialog-yes")).focus();
 }
 // Not through the queue: the click that opened the dialog waits there for its answer.
@@ -302,7 +319,7 @@ function drawBlocked(s) {
   keyed($("hosts"), hosts, (h) => {
     const li = el("li", "wheel-host");
     const what = el("div");
-    what.append(el("span", "wheel-host-name", h.id), el("span", "wheel-host-count"));
+    what.append(el("span", "wheel-host-name", h.id), el("span", "wheel-host-why"));
     const b = el("button", "hw-btn", "Allow");
     b.type = "button";
     b.setAttribute("aria-label", `Allow ${h.id}`);
@@ -318,8 +335,7 @@ function drawBlocked(s) {
     return li;
   }, (li, h) => {
     li.querySelector("button").disabled = !online;
-    setText(li.querySelector(".wheel-host-count"),
-      `Blocked ${h.count} ${h.count === 1 ? "time" : "times"}, last at ${clock(h.t)}`);
+    setText(li.querySelector(".wheel-host-why"), `${h.why}, ${clock(h.t)}`);
   });
 }
 
@@ -331,7 +347,7 @@ function drawKept(s) {
   keyed($("signins"), kept.map((k) => ({ ...k, id: k.host })), (k) => {
     const li = el("li", "wheel-host wheel-host--kept");
     const what = el("div");
-    what.append(el("span", "wheel-host-name", k.host), el("span", "wheel-host-count"));
+    what.append(el("span", "wheel-host-name", k.host), el("span", "wheel-host-why"));
     const b = el("button", "hw-btn", "Forget");
     b.type = "button";
     b.setAttribute("aria-label", `Forget the sign-in for ${k.host}`);
@@ -345,7 +361,7 @@ function drawKept(s) {
   }, (li, k) => {
     li.querySelector("button").disabled = !online;
     const until = new Date(k.kept + 30 * 864e5).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-    setText(li.querySelector(".wheel-host-count"), `Until ${until}`);
+    setText(li.querySelector(".wheel-host-why"), `Until ${until}`);
   });
   $("keep").hidden = !can;
   $("keep").dataset.site = site;
@@ -389,11 +405,11 @@ function addLine(l) {
   if (l.kind === "blocked" && l.host) {
     if (!blocked.has(l.session)) blocked.set(l.session, new Map());
     const hosts = blocked.get(l.session);
-    const h = hosts.get(l.host) || { id: l.host, count: 0, t: 0 };
-    h.count++;
-    h.t = l.t;
+    // Why it was refused decides whether to allow it: an address inside your own
+    // network is another matter than a name left off the list.
+    const why = l.text.startsWith(l.host + ": ") ? l.text.slice(l.host.length + 2) : l.text;
     hosts.delete(l.host); // newest last, so the cut below drops the oldest
-    hosts.set(l.host, h);
+    hosts.set(l.host, { id: l.host, why: why.charAt(0).toUpperCase() + why.slice(1), t: l.t });
     if (hosts.size > KEEP) hosts.delete(hosts.keys().next().value);
   }
   if (l.kind === "blocked" && heard && l.t > opened) {

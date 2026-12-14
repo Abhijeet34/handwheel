@@ -68,6 +68,7 @@ type host struct {
 	leave    context.CancelFunc   // ends every open console
 	console  context.Context
 	last     time.Time
+	asked    time.Time // when an agent's request last opened a console
 }
 
 // lastHost is the host this process runs, for the tests beside it.
@@ -447,29 +448,58 @@ func (h *host) person(f http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// openConsole shows the person the console. The host opens it and the key never
+// reaches the caller, so an agent cannot drive as the person by asking for it.
+func (h *host) openConsole() error {
+	key := secret()
+	h.mu.Lock()
+	for k, until := range h.keys {
+		if !until.IsZero() && time.Now().After(until) {
+			delete(h.keys, k)
+		}
+	}
+	h.keys[key] = time.Now().Add(time.Minute)
+	h.mu.Unlock()
+	err := h.showConsole(fmt.Sprintf("http://127.0.0.1:%d/enter?key=%s", h.port, key))
+	if err == nil {
+		return nil
+	}
+	h.mu.Lock()
+	delete(h.keys, key)
+	h.mu.Unlock()
+	// The opener's own words may hold the key, so they are not passed on.
+	h.logf("%s", strings.ReplaceAll(err.Error(), key, "<key>"))
+	return errors.New("the console could not be opened in a browser on this machine")
+}
+
+// summon opens the console for an agent's request, unless one is open to show it or
+// is on its way: several agents may ask at once, and one console shows them all.
+func (h *host) summon() error {
+	h.mu.Lock()
+	seen := len(h.subs) > 0 || time.Since(h.asked) < 10*time.Second
+	if !seen {
+		h.asked = time.Now()
+	}
+	h.mu.Unlock()
+	if seen {
+		return nil
+	}
+	err := h.openConsole()
+	if err != nil {
+		h.mu.Lock()
+		h.asked = time.Time{}
+		h.mu.Unlock()
+	}
+	return err
+}
+
 func (h *host) routes() *http.ServeMux {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /v1/run", h.agent(h.serveRun))
 	m.HandleFunc("GET /v1/status", h.agent(h.serveStatus))
 	m.HandleFunc("POST /v1/console", h.agent(func(w http.ResponseWriter, r *http.Request) {
-		key := secret()
-		h.mu.Lock()
-		for k, until := range h.keys {
-			if !until.IsZero() && time.Now().After(until) {
-				delete(h.keys, k)
-			}
-		}
-		h.keys[key] = time.Now().Add(time.Minute)
-		h.mu.Unlock()
-		// The host opens it. The key never reaches the caller, so an agent cannot
-		// drive as the person by asking for the console.
-		if err := h.showConsole(fmt.Sprintf("http://127.0.0.1:%d/enter?key=%s", h.port, key)); err != nil {
-			h.mu.Lock()
-			delete(h.keys, key)
-			h.mu.Unlock()
-			// The opener's own words may hold the key, so they are not passed on.
-			h.logf("%s", strings.ReplaceAll(err.Error(), key, "<key>"))
-			http.Error(w, "the console could not be opened in a browser on this machine", http.StatusInternalServerError)
+		if err := h.openConsole(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	}))
 	m.HandleFunc("POST /v1/stop", h.agent(func(w http.ResponseWriter, r *http.Request) {
@@ -594,7 +624,7 @@ func (h *host) serveRun(w http.ResponseWriter, r *http.Request) {
 	}
 	res := s.do(r.Context(), &c)
 	s.mu.Lock()
-	unused := len(s.log) <= 1 && len(s.tabs) == 0 && s.b == nil
+	unused := len(s.log) <= 1 && len(s.tabs) == 0 && s.b == nil && !s.busy // another command may be opening it
 	s.mu.Unlock()
 	if unused && res.Code != 0 { // a first `open` that failed leaves nothing behind
 		h.end(s, "before it began")
@@ -662,7 +692,7 @@ func (h *host) serveStatus(w http.ResponseWriter, r *http.Request) {
 	for _, x := range h.state() {
 		if x.Name == r.URL.Query().Get("session") {
 			if x.Holder == "human" {
-				x.Dialog, x.Tabs = nil, []tabState{} // where the person is, is theirs
+				x.Dialog, x.Tabs, x.Last = nil, []tabState{}, 0 // where the person is, and when they press a key, is theirs
 			}
 			mine = append(mine, x)
 		} else {

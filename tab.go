@@ -58,6 +58,7 @@ type tab struct {
 	dialog   *dialog              // open, and waiting for the person
 	drags    chan json.RawMessage // what the drag now under way carries
 	mocks    []mock
+	had      [2]int   // console lines and requests seen before the person took the wheel
 	was      []string // the lines of the last whole snapshot, for --changed
 }
 
@@ -144,7 +145,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			ID, ParentID, URL, LoaderID, UnreachableURL string
 		}
 		FrameID, LoaderID, Name, URL, NavigationType string
-		ResourceType, RequestURL, ErrorType          string
+		ResourceType, RequestURL, ErrorType, Reason  string
 		EventID                                      int64
 		RequestID, Type, ErrorText                   string
 		Canceled                                     bool
@@ -187,7 +188,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		// nextRef keeps counting: a ref from the last page must fail here, never
 		// name a different element that happened to get the same number.
 		t.refs, t.byNode = map[string]node{}, map[node]string{}
-		t.was = nil
+		t.was, t.subs = nil, map[string]bool{}
 		if len(t.console) > 0 {
 			t.log("--- " + clip(t.url, 200))
 		}
@@ -200,6 +201,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		t.opens++
 	case "Page.frameAttached":
 		t.subs[p.FrameID] = true
+	case "Page.frameDetached":
+		if p.Reason != "swap" { // moved to another process, it is still there
+			delete(t.subs, p.FrameID)
+		}
 	case "Page.navigatedWithinDocument":
 		if p.FrameID == t.frame {
 			t.url = bare(p.URL)
@@ -306,6 +311,14 @@ func (t *tab) asked(d *dialog, agreed bool, answer string) {
 	}
 	t.note("%s dialog dismissed: %q; run it again with --accept to agree", d.Kind, clip(d.Text, 300))
 	d.answer(false, "")
+}
+
+// drop forgets what the page logged and loaded while the person drove. What came before
+// is the agent's still. The caller holds the lock.
+func (t *tab) drop() {
+	t.console = t.console[:min(len(t.console), max(0, t.had[0]-t.dropped))]
+	t.net = t.net[:min(len(t.net), max(0, t.had[1]-t.netGone))]
+	t.notes = nil
 }
 
 func (t *tab) log(line string) {

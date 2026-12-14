@@ -1,5 +1,5 @@
 /* The console's own namespace over the house layer. Every value is a house token or a
-   composition of them; docs/DESIGN-PLAN.md holds the idea. */
+   composition of them; docs/explanation/console-design.md holds the idea. */
 :root {
   --wheel-edge: var(--hw-space-8);
 }
@@ -93,10 +93,10 @@ p, h1, h2 { margin: 0; }
 /* ---------- log ---------- */
 .wheel-log { display: grid; align-content: start; gap: var(--hw-space-24); min-width: 0; padding: var(--hw-space-16) var(--hw-gutter-sm) var(--hw-space-32); border-top: var(--hw-border-w) solid var(--hw-line); background: var(--hw-bg); }
 .wheel-host { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--hw-space-8); margin-top: var(--hw-space-8); padding: var(--hw-space-8) var(--hw-space-12); background: var(--hw-warning-fill); border: var(--hw-border-w) solid var(--hw-warning-line); border-radius: var(--hw-radius-md); }
-.wheel-host--kept { background: none; border-color: var(--hw-line); } .wheel-host--kept .wheel-host-count { color: var(--hw-text-muted); }
+.wheel-host--kept { background: none; border-color: var(--hw-line); } .wheel-host--kept .wheel-host-why { color: var(--hw-text-muted); }
 .wheel-keep { margin-top: var(--hw-space-12); max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
 .wheel-host-name { display: block; font: 500 var(--hw-text-sm)/var(--hw-leading-snug) var(--hw-font-mono); overflow-wrap: anywhere; }
-.wheel-host-count { font-size: var(--hw-text-xs); color: var(--hw-warning); font-variant-numeric: tabular-nums; }
+.wheel-host-why { font-size: var(--hw-text-xs); color: var(--hw-warning); font-variant-numeric: tabular-nums; }
 .wheel-record { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--hw-space-4); min-height: 0; }
 .wheel-lines { margin-top: var(--hw-space-8); overflow-y: auto; max-height: calc(var(--hw-row-h) * 10); border-top: var(--hw-border-w) solid var(--hw-line); }
 .wheel-line { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--hw-space-12); align-items: baseline; padding: var(--hw-space-8) var(--hw-space-4); border-bottom: var(--hw-border-w) solid var(--hw-line); font-size: var(--hw-text-sm); line-height: var(--hw-leading-snug); }

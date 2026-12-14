@@ -78,10 +78,11 @@ var more = map[string]string{
 	"click":   "--accept agrees to a confirm or prompt the click opens, and --answer also fills the prompt in.\nWithout them such a dialog is dismissed, which the result says.",
 	"press":   "Keys join with +, as in Control+a. --accept agrees to a dialog the key opens.",
 	"fill":    "It replaces what a field holds, picks an option of a select by label or value,\nand sets a date as yyyy-mm-dd or a time as hh:mm.",
+	"scroll":  "down and up move by most of a window. In an application that fills the window it is the largest part that scrolls which moves.",
 	"upload":  "The target is the file field; the files are read with your own rights.",
 	"save":    "Click what starts the download first. Downloads are numbered from 1 in each session, in the order\nthey began. The folder must exist.",
 	"open":    "--allow limits the session for good: a later open can narrow the list, and only a person widens it. --local names ports of this machine its pages may call.\n--signed-in uses a sign-in a person chose to keep for that site.\nSome sites send an empty page or a robot check to a browser with no window: try --headed.",
-	"ask":     "It opens the console and waits until the person hands the page back.\nWith no words it waits for a person who is already driving.",
+	"ask":     "It opens the console, unless one is open, and waits until the person hands the page back.\nWhat the pages logged and loaded while they drove is left out of log and net; reload to see it afresh.\nWith no words it waits for a person who is already driving.",
 	"snap":    "-i keeps only what can be acted on. --find keeps the lines holding the words.\n--changed prints only the lines that came (+) or went (-) since the last whole snap of this page.",
 	"text":    "It includes the text of every visible frame. --find keeps the lines holding the words.",
 	"net":     "With a number it prints that response's body, and how it was encrypted.",
@@ -313,7 +314,14 @@ func (s *session) do(parent context.Context, c *call) (r reply) {
 	}
 	if len(r.Page) > maxOut {
 		r.Page = strings.ToValidUTF8(r.Page[:maxOut], "")
-		r.Notes = append(r.Notes, fmt.Sprintf("cut at %d bytes; name a target to narrow it, or raise --max", maxOut))
+		if i := strings.LastIndexByte(r.Page, '\n'); i > maxOut/2 { // half a line would read as a whole one
+			r.Page = r.Page[:i]
+		}
+		narrow := "ask for less"
+		if _, ok := v.flags["find"]; ok {
+			narrow = "--find <words> narrows it"
+		}
+		r.Notes = append(r.Notes, fmt.Sprintf("cut at %d bytes; %s, or raise --max", maxOut, narrow))
 	}
 	r.MS = time.Since(start).Milliseconds()
 	if c.Args[0] != "ask" {
@@ -518,10 +526,10 @@ func doOpen(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 			blocked, why := s.seen[u], s.dead[u]
 			s.mu.Unlock()
 			if blocked != "" {
-				return failf(exitBlocked, "%s is blocked for this session (%s); a person can allow it in the console", u, blocked)
+				return failf(exitBlocked, "%q is blocked for this session (%s); a person can allow it in the console", u, blocked)
 			}
 			if why != "" {
-				return failf(exitHost, "%s could not be reached: %s", u, why)
+				return failf(exitHost, "%q could not be reached: %s", u, why)
 			}
 		}
 	}
@@ -634,7 +642,7 @@ func doText(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 		return err
 	}
 	if len(o.pos) == 0 {
-		r.Page, err = t.words(ctx)
+		r.Page, err = t.words(ctx, true)
 		return err
 	}
 	n, err := t.one(ctx, o.pos[0])
@@ -654,7 +662,8 @@ func doText(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 
 // words is the text of the page and of every frame in it that can be seen. Each is
 // read in a world of its own, which a page's script cannot reach to change the answer.
-func (t *tab) words(ctx context.Context) (string, error) {
+// With heads, each frame's text comes under its address.
+func (t *tab) words(ctx context.Context, heads bool) (string, error) {
 	type tree struct {
 		Frame       struct{ ID, URL string }
 		ChildFrames []tree
@@ -687,7 +696,7 @@ func (t *tab) words(ctx context.Context) (string, error) {
 				}
 			}
 			if text = strings.TrimSpace(text); text != "" {
-				if !top {
+				if !top && heads {
 					text = "frame " + clip(f.Frame.URL, 200) + "\n" + text
 				}
 				out = append(out, text)
@@ -851,17 +860,28 @@ func doCheck(want bool) func(context.Context, *session, opts, *call, *reply) err
 	}
 }
 
+// pane finds what scrolls: the document or, in an application that fills the window,
+// its largest part that scrolls by itself.
+const pane = `const d = document.scrollingElement || document.documentElement
+  let e = d
+  if (d.scrollHeight <= innerHeight + 1) {
+    let most = 0
+    for (const x of document.querySelectorAll('*')) {
+      if (x === d || x === document.body || x.scrollHeight <= x.clientHeight + 1 || x.clientHeight * x.clientWidth <= most) continue
+      if (!/auto|scroll/.test(getComputedStyle(x).overflowY) || !x.checkVisibility({ visibilityProperty: true })) continue
+      e = x; most = x.clientHeight * x.clientWidth
+    }
+  }
+  const high = e === d ? innerHeight : e.clientHeight;`
+
 func doScroll(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err
 	}
-	js := map[string]string{
-		"down": "scrollBy({top: innerHeight * .9, behavior: 'instant'})", "up": "scrollBy({top: -innerHeight * .9, behavior: 'instant'})",
-		"top": "scrollTo({top: 0, behavior: 'instant'})", "bottom": "scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})",
-	}[o.pos[0]]
-	if js != "" {
-		err = t.eval(ctx, js, nil)
+	to := map[string]string{"down": "e.scrollTop + high * .9", "up": "e.scrollTop - high * .9", "top": "0", "bottom": "e.scrollHeight"}[o.pos[0]]
+	if to != "" {
+		err = t.eval(ctx, "{"+pane+" e.scrollTo({top: "+to+", behavior: 'instant'}) }", nil)
 	} else {
 		var n node
 		if n, err = t.one(ctx, o.pos[0]); err == nil {
@@ -872,10 +892,13 @@ func doScroll(ctx context.Context, s *session, o opts, _ *call, r *reply) error 
 		return err
 	}
 	var at []int
-	if err := t.eval(ctx, "[Math.round(scrollY), Math.max(0, document.documentElement.scrollHeight - innerHeight)]", &at); err != nil || len(at) != 2 {
+	if err := t.eval(ctx, "(() => {"+pane+" return [Math.round(e.scrollTop), Math.max(0, e.scrollHeight - high), +(e !== d)] })()", &at); err != nil || len(at) != 3 {
 		return err
 	}
 	r.Text = fmt.Sprintf("at %d of %d px", at[0], at[1])
+	if at[2] == 1 {
+		r.Text += ", in the part of the page that scrolls"
+	}
 	return nil
 }
 
@@ -903,9 +926,14 @@ func doWait(ctx context.Context, s *session, o opts, _ *call, _ *reply) error {
 	case o.has("text"):
 		what = "the text " + strconv.Quote(o.flag["text"])
 		ok = func() (bool, error) {
-			var body string
-			err := t.eval(ctx, "document.body ? ("+deepText+")(document.body) : ''", &body)
-			return strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.flag["text"]), " ")) != o.has("gone"), err
+			body, err := t.words(ctx, false)
+			if err != nil { // a page mid-navigation has nothing to read yet
+				if errors.Is(err, errBrowserGone) {
+					return false, err
+				}
+				return false, nil
+			}
+			return strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.flag["text"]), " ")) != o.has("gone"), nil
 		}
 	case len(o.pos) == 1:
 		what = o.pos[0]
@@ -1084,7 +1112,7 @@ func doNet(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 		}
 		q := reqs[n-1]
 		t.mu.Lock()
-		r.Text = strings.TrimSpace(fmt.Sprintf("%s %s %s", q.method, firstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status)), sealed(q.tls, q.kex)))
+		r.Text = strings.TrimSpace(fmt.Sprintf("%q %s %s", q.method, firstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status)), sealed(q.tls, q.kex)))
 		t.mu.Unlock()
 		var b struct {
 			Body          string
@@ -1178,13 +1206,17 @@ func doEmulate(ctx context.Context, s *session, o opts, _ *call, _ *reply) error
 			return failf(exitUsage, "--size takes <width>x<height>, 1 to 10000 each; got %s", v)
 		}
 	}
-	for name, p := range map[string]*float64{"dpr": &e.DPR, "cpu": &e.CPU} {
-		if v, ok := o.flag[name]; ok {
-			x, err := strconv.ParseFloat(v, 64)
-			if err != nil || !(x >= 0.5 && x <= 20) {
-				return failf(exitUsage, "--%s takes a number from 0.5 to 20; got %s", name, v)
+	for _, x := range []struct {
+		name  string
+		least float64
+		to    *float64
+	}{{"dpr", 0.5, &e.DPR}, {"cpu", 1, &e.CPU}} { // a page can be slowed, never hurried
+		if v, ok := o.flag[x.name]; ok {
+			n, err := strconv.ParseFloat(v, 64)
+			if err != nil || !(n >= x.least && n <= 20) {
+				return failf(exitUsage, "--%s takes a number from %g to 20; got %s", x.name, x.least, v)
 			}
-			*p = x
+			*x.to = n
 		}
 	}
 	if v, ok := o.flag["geo"]; ok {
