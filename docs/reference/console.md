@@ -1,0 +1,40 @@
+# Console contract
+
+What the host serves the console, and what the console may ask of it.
+The console is served under a path only its own page knows; the addresses below are relative to it.
+Every request carries the console's cookie; every POST also carries the header `X-Handwheel: 1`.
+
+## `GET ui/events` (server-sent events)
+
+On connect: one `state`, then the last log lines, then changes as they happen.
+
+- `state`: `{"sessions":[{"id","name","holder":"agent|human","ask":"","mode":"headless|headed","busy":false,"allow":["*.example.com"],"open":true,"tabs":[{"id","url","title","active","crashed"}],"last":1797202768000}],"kept":[{"host","kept":1797202768000}]}`.
+  `open` is true when the session may reach any public host; `allow` is the list of hosts it was given or a person allowed.
+  `dialog` is there while a page asks the person driving something: `{"kind":"alert|confirm|prompt","text","hint","tab"}`.
+  `ask` is the agent's request to the person, or empty.
+- `log`: `{"session","n","t","kind":"verb|blocked|note|human","text","ok","ms","host"}`.
+  `text` of a `verb` is the command as the agent typed it. `host` is set on `blocked`, and on the `human` line that allows it.
+
+- `bye`: the host is stopping. It will not come back at this address, so the page closes its tab.
+
+## `GET ui/frames?session=<id>` (server-sent events)
+
+- `frame`: `{"jpg":"<base64>","w":1280,"h":720}`; `w` and `h` are the page's CSS pixels, the space input coordinates use.
+
+## `POST ui/do`
+
+JSON body, answered `{"ok":true}` or `{"ok":false,"error":"..."}`.
+
+- `{"session","do":"take"}`, `"handback"`, `"end"`
+- `{"session","do":"allow","host":"api.example.com:443"}`
+- `{"session","do":"keep"}` seals the sign-in of the page on screen; `{"session","do":"forget","host"}` deletes one
+- `{"session","do":"dialog","tab":"<tab id>","yes":true,"text":"what a prompt is answered"}`
+- `{"session","do":"tab","tab":"<tab id>"}`
+- `{"session","do":"mouse","phase":"down|up|move","x","y","button":"left|right|middle|none","clicks":1,"mods":0}`
+- `{"session","do":"wheel","x","y","dx","dy","mods"}`
+- `{"session","do":"key","phase":"down|up","key","code","keyCode","text","mods"}`
+- `{"session","do":"text","text":"pasted text"}`
+- `{"session","do":"nav","to":"back|forward|reload|https://..."}`
+
+`mods` is the sum of Alt 1, Control 2, Meta 4, Shift 8.
+Input, `nav` and `keep` are refused unless the person is driving.

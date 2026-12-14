@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Actions are pinned to commits, which is only safe because something moves the pins.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    cooldown:
+      default-days: 7

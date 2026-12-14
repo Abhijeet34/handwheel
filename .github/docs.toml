@@ -1,0 +1,9 @@
+# The documents this repository owes, read by gates' run/docs-truth.py; its README
+# section "The documentation rows" owns the rules. Each surface requires its
+# documents, written by `repo-standard new` from gates' templates.
+surfaces = []
+
+[[doc]]
+path = "AGENTS.md"
+owner = "maintainer"
+reader = "agents"

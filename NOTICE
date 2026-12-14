@@ -1,0 +1,11 @@
+handwheel
+Copyright 2026 Abhijeet Halder
+
+Licensed under the Apache License, Version 2.0. The full text is in LICENSE.
+
+ui/hw holds the Halderworks Instrument design system, Copyright 2026
+Abhijeet Halder, under the Apache License, Version 2.0.
+
+ui/hw/fonts holds Archivo, IBM Plex Mono and Literata, each under the SIL Open
+Font License, Version 1.1; the OFL.txt beside each font holds its terms and
+copyright notice.

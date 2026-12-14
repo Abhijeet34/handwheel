@@ -1,0 +1,11 @@
+# Each reference page is the snapshot of the code it describes, and changes with it.
+
+[[contract]]
+id = "commands"
+snapshot = "docs/reference/commands.md"
+sources = ["verbs.go", "main.go", "host.go"]
+
+[[contract]]
+id = "console"
+snapshot = "docs/reference/console.md"
+sources = ["host.go", "ui/app.js"]
