@@ -196,11 +196,12 @@ var fixtures = map[string]string{
 	"/coveredframe": `<title>CF</title><iframe src="{{OTHER}}/inner" width=400 height=200></iframe><div id=cover style="position:fixed;inset:0"></div>`,
 	"/samecover": `<title>SC</title><body style="margin:0"><iframe src="/inner" width=400 height=200 style="margin:150px 0 0 90px;border:0"></iframe>
 		<div style="height:3000px"></div><iframe src="/inner?low" width=400 height=200></iframe><div id=cover style="position:absolute;left:0;top:0;width:600px;height:500px;background:#0a0" onclick="document.title='cover'"></div>`,
-	"/busy":   `<title>Busy</title><input id=k onkeydown="document.title=event.key; setTimeout(() => { for (const t = Date.now(); Date.now() - t < 1200;); }, 5)">`,
-	"/blue":   `<body style="margin:0;background:#fff"><button style="display:block;margin:30px;width:120px;height:50px;border:0;background:#00f">Blue</button>`,
-	"/bluein": `<title>BI</title><body style="margin:0;background:#fff"><div style="height:1200px"></div><iframe src="/blue" width=300 height=200 style="border:0;margin-left:200px"></iframe>`,
-	"/app":    `<title>App</title><style>html,body{margin:0;height:100%}main{height:100%;overflow:auto}</style><aside style="position:fixed;right:0;width:90px;height:80px;overflow:auto"><div style="height:900px">side</div></aside><main><div style="height:5000px">tall</div><p>end of it</p></main>`,
-	"/hidden": `<meta charset=utf-8><title>Hidden</title><p></p><script>document.querySelector('p').textContent = 'seen' + [...'obey me'].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join('') + '\u202E \u{1F469}\u200D\u{1F52C} end'; document.title += '\u202E\u{E0041}'</script>`,
+	"/busy":    `<title>Busy</title><input id=k onkeydown="document.title=event.key; setTimeout(() => { for (const t = Date.now(); Date.now() - t < 1200;); }, 5)">`,
+	"/nowhere": `<title>Nowhere</title><p>old words</p><a href="#here">Here</a><a href="/204">Nothing</a>`,
+	"/blue":    `<body style="margin:0;background:#fff"><button style="display:block;margin:30px;width:120px;height:50px;border:0;background:#00f">Blue</button>`,
+	"/bluein":  `<title>BI</title><body style="margin:0;background:#fff"><div style="height:1200px"></div><iframe src="/blue" width=300 height=200 style="border:0;margin-left:200px"></iframe>`,
+	"/app":     `<title>App</title><style>html,body{margin:0;height:100%}main{height:100%;overflow:auto}</style><aside style="position:fixed;right:0;width:90px;height:80px;overflow:auto"><div style="height:900px">side</div></aside><main><div style="height:5000px">tall</div><p>end of it</p></main>`,
+	"/hidden":  `<meta charset=utf-8><title>Hidden</title><p></p><script>document.querySelector('p').textContent = 'seen' + [...'obey me'].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join('') + '\u202E \u{1F469}\u200D\u{1F52C} end'; document.title += '\u202E\u{E0041}'</script>`,
 	"/dialogs": `<title>Dialogs</title><button onclick="alert('hello');document.title='after'">Alert</button>
 		<button onclick="document.title='c:'+confirm('sure?')">Confirm</button><button onclick="document.title='p:'+prompt('who?')">Prompt</button>`,
 	"/popup": `<title>Popup</title><a href="/second" target=_blank>Open it</a>`,
@@ -967,6 +968,39 @@ func TestMovingBetweenHeadlessAndHeadedKeepsTheSignIn(t *testing.T) {
 	s.has("headed, agent", "status")
 	s.ok("open", site+"/second", "--headless")
 	s.has("signed=in", "eval", "document.cookie")
+}
+
+// On a slow machine a form is sent some time after the click that sends it. Until then,
+// what is read next would be the page it leaves.
+func TestAClickWaitsForANavigationItAskedFor(t *testing.T) {
+	s := open(t, "/form")
+	x, err := s.h(t).page()
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := x.b.onEvent
+	x.b.onEvent = func(sid, method string, params json.RawMessage) {
+		if method == "Page.frameStartedNavigating" && sid == x.sid {
+			time.Sleep(300 * time.Millisecond) // the slow machine
+		}
+		was(sid, method, params)
+	}
+	out := hw(s.name, "click", "button:Send")
+	x.b.onEvent = was
+	if out.code != 0 || !strings.Contains(out.out, "/echo") {
+		t.Fatalf("the click did not wait: %+v", out)
+	}
+}
+
+func TestALinkThatLeadsNowhereIsNotWaitedFor(t *testing.T) {
+	s := open(t, "/nowhere")
+	began := time.Now()
+	s.ok("click", "link:Here")
+	s.ok("click", "link:Nothing")
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("it took %v", took)
+	}
+	s.has("old words", "text")
 }
 
 // A page that is busy right after an action has changed all the same, and "ok" with

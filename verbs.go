@@ -726,7 +726,7 @@ func act(ctx context.Context, s *session, o opts, do func(*tab) error) error {
 		return err
 	}
 	t.mu.Lock()
-	navs, opens, loader := t.navs, t.opens, t.loader
+	navs, opens, wants, loader := t.navs, t.opens, t.wants, t.loader
 	t.dialogOK, t.dialogIn = o.has("accept") || o.has("answer"), o.flag["answer"]
 	t.mu.Unlock()
 	s.mu.Lock()
@@ -749,7 +749,7 @@ func act(ctx context.Context, s *session, o opts, do func(*tab) error) error {
 	if o.script { // a script that navigates has said so by the time it returns
 		ticks = 1
 	}
-	t.settle(ctx, navs, opens, ticks)
+	t.settle(ctx, navs, opens, wants, ticks)
 	t.mu.Lock()
 	stayed := t.navs != navs && t.loader == loader
 	t.mu.Unlock()

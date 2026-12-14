@@ -34,6 +34,7 @@ type tab struct {
 	loading  bool
 	dom      time.Time // when the main document was whole, while the rest still loads
 	navs     int       // main-frame navigations started, to tell whether an action caused one
+	wants    int       // main-frame navigations asked for, which start a little later
 	opens    int       // windows this page opened, for the same reason
 	loader   string    // the current main document's loader
 	loaded   string    // the last loader whose load event fired
@@ -146,6 +147,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		}
 		FrameID, LoaderID, Name, URL, NavigationType string
 		ResourceType, RequestURL, ErrorType, Reason  string
+		Disposition                                  string
 		EventID                                      int64
 		RequestID, Type, ErrorText                   string
 		Canceled                                     bool
@@ -175,6 +177,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	switch method {
+	case "Page.frameRequestedNavigation":
+		if p.FrameID == t.frame && sid == t.sid && p.Disposition == "currentTab" {
+			t.wants++
+		}
 	case "Page.frameStartedNavigating":
 		if p.FrameID == t.frame && sid == t.sid && p.NavigationType != "sameDocument" {
 			t.navs++
@@ -590,12 +596,16 @@ func (t *tab) finish(ctx context.Context, ok func() bool) {
 }
 
 // settle gives an action's consequences a moment: if it started a navigation or
-// opened a window, that page's load is part of the action.
-func (t *tab) settle(ctx context.Context, navs, opens, ticks int) {
-	for range ticks {
+// opened a window, that page's load is part of the action. One it has asked for is
+// given 3 seconds to start, as a slow machine may take that long to send a form.
+func (t *tab) settle(ctx context.Context, navs, opens, wants, ticks int) {
+	for i := 0; i < ticks; i++ {
 		time.Sleep(10 * time.Millisecond)
 		t.mu.Lock()
 		moved, opened := t.navs != navs, t.opens != opens
+		if t.wants != wants && ctx.Err() == nil {
+			ticks = 300
+		}
 		t.mu.Unlock()
 		if opened {
 			for i := 0; i < 200 && ctx.Err() == nil; i++ {
