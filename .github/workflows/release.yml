@@ -29,7 +29,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # another run could have written it, and this one ships
-      - run: ./dist.sh "$TAG"
+      - run: scripts/dist.sh "$TAG"
       - name: the archive runs and knows its version
         run: |
           tar -xzf dist/handwheel_linux_amd64.tar.gz -C "$RUNNER_TEMP" handwheel

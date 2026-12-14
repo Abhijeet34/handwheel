@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
+	"github.com/Abhijeet34/handwheel/internal/cdp"
 )
 
 var plainWords = regexp.MustCompile(`^[\pL\d][\pL\d ,!?']*$`)
@@ -68,17 +71,17 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 			}
 			err = t.on(ctx, n, probe, &p)
 			if err == nil && p.Option {
-				return node{}, point{}, failf(exitUsage, "%s is an option of a closed list; run `handwheel fill <the list> <the option>`", target)
+				return node{}, point{}, api.Failf(api.ExitUsage, "%s is an option of a closed list; run `handwheel fill <the list> <the option>`", target)
 			}
 			if err == nil && p.Gone {
 				err = errGone
 			}
 			if err == nil && p.Wait != "" {
-				err, still = fmt.Errorf("%q", clip(p.Wait, 200)), false // the page can change these words
+				err, still = fmt.Errorf("%q", api.Clip(p.Wait, 200)), false // the page can change these words
 			}
 			if err == nil {
 				var q struct{ Quads [][]float64 }
-				err = t.b.call(ctx, n.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q)
+				err = t.b.Call(ctx, n.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q)
 				if err == nil && p.I < len(q.Quads) {
 					c := q.Quads[p.I]
 					at := point{(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4}
@@ -95,17 +98,17 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 						if why == "" {
 							return n, at, nil
 						}
-						err, still = fmt.Errorf("%q", clip(why, 200)), false
+						err, still = fmt.Errorf("%q", api.Clip(why, 200)), false
 					}
 				}
 			}
 		}
-		var f *fail
-		if errors.As(err, &f) || errors.Is(err, errBrowserGone) {
+		var f *api.Fail
+		if errors.As(err, &f) || errors.Is(err, cdp.ErrGone) {
 			return node{}, point{}, err
 		}
 		if errors.Is(err, errGone) && refForm.MatchString(target) {
-			return node{}, point{}, failf(exitUsage, "%s is no longer on the page; run `handwheel snap` for current refs", target)
+			return node{}, point{}, api.Failf(api.ExitUsage, "%s is no longer on the page; run `handwheel snap` for current refs", target)
 		}
 		if ctx.Err() == nil && (why == nil || !errors.Is(err, errMoving)) { // each check begins with it; what was found before says more
 			why = err
@@ -133,7 +136,7 @@ func (t *tab) spot(ctx context.Context, target string) (node, point, error) {
 		return node{}, point{}, err
 	}
 	if p.x >= size[0] || p.y >= size[1] {
-		return node{}, point{}, failf(exitUsage, "%s is outside the visible page, which is %.0fx%.0f", target, size[0], size[1])
+		return node{}, point{}, api.Failf(api.ExitUsage, "%s is outside the visible page, which is %.0fx%.0f", target, size[0], size[1])
 	}
 	return node{sid: t.sid}, p, nil
 }
@@ -162,15 +165,15 @@ func (t *tab) overInner(ctx context.Context, n node, p point) string {
 	var m struct {
 		CSSVisualViewport struct{ PageX, PageY, ClientWidth, ClientHeight float64 }
 	}
-	if err := t.b.call(ctx, n.sid, "Page.getLayoutMetrics", nil, &m); err != nil {
+	if err := t.b.Call(ctx, n.sid, "Page.getLayoutMetrics", nil, &m); err != nil {
 		return "its frame does not answer"
 	}
 	if v := m.CSSVisualViewport; p.x < 0 || p.y < 0 || p.x >= v.ClientWidth || p.y >= v.ClientHeight {
-		t.b.call(ctx, n.sid, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": n.backend}, nil) //nolint:errcheck // the next look decides
+		t.b.Call(ctx, n.sid, "DOM.scrollIntoViewIfNeeded", map[string]any{"backendNodeId": n.backend}, nil) //nolint:errcheck // the next look decides
 		return "its frame is outside the visible page"
 	}
 	var hit struct{ BackendNodeID int64 }
-	if err := t.b.call(ctx, n.sid, "DOM.getNodeForLocation", map[string]any{"x": int(p.x + m.CSSVisualViewport.PageX), "y": int(p.y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
+	if err := t.b.Call(ctx, n.sid, "DOM.getNodeForLocation", map[string]any{"x": int(p.x + m.CSSVisualViewport.PageX), "y": int(p.y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
 		return "its frame is outside the visible page"
 	}
 	if t.together(ctx, n, node{n.sid, hit.BackendNodeID}) {
@@ -186,9 +189,9 @@ func (t *tab) overInner(ctx context.Context, n node, p point) string {
 func (t *tab) together(ctx context.Context, a, b node) bool {
 	var x, y struct{ Object remote }
 	var r evalReply
-	return t.b.call(ctx, a.sid, "DOM.resolveNode", map[string]any{"backendNodeId": a.backend, "objectGroup": "hw"}, &x) == nil &&
-		t.b.call(ctx, b.sid, "DOM.resolveNode", map[string]any{"backendNodeId": b.backend, "objectGroup": "hw"}, &y) == nil &&
-		t.b.call(ctx, a.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function (e) { return e.ownerDocument === this.ownerDocument }",
+	return t.b.Call(ctx, a.sid, "DOM.resolveNode", map[string]any{"backendNodeId": a.backend, "objectGroup": "hw"}, &x) == nil &&
+		t.b.Call(ctx, b.sid, "DOM.resolveNode", map[string]any{"backendNodeId": b.backend, "objectGroup": "hw"}, &y) == nil &&
+		t.b.Call(ctx, a.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function (e) { return e.ownerDocument === this.ownerDocument }",
 			"objectId": x.Object.ObjectID, "arguments": []map[string]any{{"objectId": y.Object.ObjectID}}, "returnByValue": true}, &r) == nil &&
 		string(r.Result.Value) == "true"
 }
@@ -208,7 +211,7 @@ func (t *tab) overFrame(ctx context.Context, sid string, p point) string {
 	}
 	for _, parent := range t.sessions() { // the frame's owner is in one of them
 		var o struct{ BackendNodeID int64 }
-		if parent == sid || t.b.call(ctx, parent, "DOM.getFrameOwner", map[string]any{"frameId": frame}, &o) != nil {
+		if parent == sid || t.b.Call(ctx, parent, "DOM.getFrameOwner", map[string]any{"frameId": frame}, &o) != nil {
 			continue
 		}
 		why := ""
@@ -234,7 +237,7 @@ func (t *tab) others(role string) string {
 			continue
 		}
 		if n++; n <= 8 {
-			out = append(out, fmt.Sprintf("%s %q", t.ref(f.n), clip(f.name, 60)))
+			out = append(out, fmt.Sprintf("%s %q", t.ref(f.n), api.Clip(f.name, 60)))
 		}
 	}
 	if n > 8 {
@@ -245,23 +248,23 @@ func (t *tab) others(role string) string {
 
 func (t *tab) timeout(target string, why error) error {
 	if !t.answers() {
-		return failf(exitCrashed, "the page does not answer: a script is holding it; `handwheel open <url>` or `handwheel end` gets out")
+		return api.Failf(api.ExitCrashed, "the page does not answer: a script is holding it; `handwheel open <url>` or `handwheel end` gets out")
 	}
 	if why == nil {
 		why = errNone
 	}
 	if errors.Is(why, errNone) {
 		if plainWords.MatchString(target) {
-			return failf(exitTimeout, "nothing on the page matches the CSS selector %s; to name words on the page use 'text:%s', or 'button:%s' for a control", target, target, target)
+			return api.Failf(api.ExitTimeout, "nothing on the page matches the CSS selector %s; to name words on the page use 'text:%s', or 'button:%s' for a control", target, target, target)
 		}
 		if m := roleForm.FindStringSubmatch(target); m != nil && targetable(m[1]) {
 			if has := t.others(m[1]); has != "" {
-				return failf(exitTimeout, "nothing on the page matches %s; of that role it has %s", target, has)
+				return api.Failf(api.ExitTimeout, "nothing on the page matches %s; of that role it has %s", target, has)
 			}
 		}
-		return failf(exitTimeout, "nothing on the page matches %s; run `handwheel snap` to see what is there", target)
+		return api.Failf(api.ExitTimeout, "nothing on the page matches %s; run `handwheel snap` to see what is there", target)
 	}
-	return failf(exitTimeout, "%s cannot be used: %v", target, why)
+	return api.Failf(api.ExitTimeout, "%s cannot be used: %v", target, why)
 }
 
 func (t *tab) mouse(ctx context.Context, sid, kind string, p point, button string, clicks, mods int) error {
@@ -269,8 +272,8 @@ func (t *tab) mouse(ctx context.Context, sid, kind string, p point, button strin
 	if kind == "mouseReleased" {
 		buttons = 0
 	}
-	return t.b.call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
-		"type": kind, "x": p.x, "y": p.y, "button": firstOf(button, "none"), "buttons": buttons, "clickCount": clicks, "modifiers": mods}, nil)
+	return t.b.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
+		"type": kind, "x": p.x, "y": p.y, "button": api.FirstOf(button, "none"), "buttons": buttons, "clickCount": clicks, "modifiers": mods}, nil)
 }
 
 func (t *tab) click(ctx context.Context, target, button string, clicks int) error {
@@ -309,7 +312,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 	t.mu.Lock()
 	t.drags = began
 	t.mu.Unlock()
-	if err := t.b.call(ctx, n.sid, "Input.setInterceptDrags", map[string]any{"enabled": true}, nil); err != nil {
+	if err := t.b.Call(ctx, n.sid, "Input.setInterceptDrags", map[string]any{"enabled": true}, nil); err != nil {
 		return err
 	}
 	at, down, dropped := p, false, false
@@ -320,14 +323,14 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 		if down && !dropped {
 			select {
 			case data := <-began: // the browser is still carrying it, and would ignore the next drag
-				t.b.call(c, n.sid, "Input.dispatchDragEvent", map[string]any{"type": "dragCancel", "x": at.x, "y": at.y, "data": data}, nil) //nolint:errcheck // best effort on a page that may be gone
+				t.b.Call(c, n.sid, "Input.dispatchDragEvent", map[string]any{"type": "dragCancel", "x": at.x, "y": at.y, "data": data}, nil) //nolint:errcheck // best effort on a page that may be gone
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
 		if down {
 			t.mouse(c, n.sid, "mouseReleased", at, "left", 1, 0) //nolint:errcheck // best effort on a page that may be gone
 		}
-		t.b.call(c, n.sid, "Input.setInterceptDrags", map[string]any{"enabled": false}, nil) //nolint:errcheck // same
+		t.b.Call(c, n.sid, "Input.setInterceptDrags", map[string]any{"enabled": false}, nil) //nolint:errcheck // same
 	}()
 	if err := t.mouse(ctx, n.sid, "mouseMoved", p, "", 0, 0); err != nil {
 		return err
@@ -347,7 +350,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 		return err
 	}
 	if m.sid != n.sid {
-		return failf(exitUsage, "%s and %s are in different sites' frames; a drag cannot cross them", from, to)
+		return api.Failf(api.ExitUsage, "%s and %s are in different sites' frames; a drag cannot cross them", from, to)
 	}
 	var data json.RawMessage
 	select {
@@ -356,7 +359,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 	}
 	if data != nil {
 		for _, kind := range []string{"dragEnter", "dragOver", "drop"} {
-			if err := t.b.call(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
+			if err := t.b.Call(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
 				return err
 			}
 		}
@@ -416,20 +419,20 @@ func (t *tab) fill(ctx context.Context, target, text string) (string, error) {
 	}
 	if r.No != "" {
 		for i, v := range r.Options {
-			r.Options[i] = strconv.Quote(clip(v, 60))
+			r.Options[i] = strconv.Quote(api.Clip(v, 60))
 		}
 		if len(r.Options) > 0 {
-			return "", failf(exitUsage, "%s has no option %q; it has %s", target, text, strings.Join(r.Options, ", "))
+			return "", api.Failf(api.ExitUsage, "%s has no option %q; it has %s", target, text, strings.Join(r.Options, ", "))
 		}
-		return "", failf(exitUsage, "%s cannot be filled: %q", target, clip(r.No, 200))
+		return "", api.Failf(api.ExitUsage, "%s cannot be filled: %q", target, api.Clip(r.No, 200))
 	}
 	if r.Done {
-		return fmt.Sprintf("now %q", clip(r.Value, 200)), nil
+		return fmt.Sprintf("now %q", api.Clip(r.Value, 200)), nil
 	}
 	if text == "" {
 		err = t.press(ctx, "Delete")
 	} else {
-		err = t.b.call(ctx, n.sid, "Input.insertText", map[string]any{"text": text}, nil)
+		err = t.b.Call(ctx, n.sid, "Input.insertText", map[string]any{"text": text}, nil)
 	}
 	if err != nil {
 		return "", err
@@ -445,7 +448,7 @@ func (t *tab) fill(ctx context.Context, target, text string) (string, error) {
 		return fmt.Sprintf("(%d characters)", utf8.RuneCountInString(now)), nil
 	}
 	if strings.TrimSpace(now) != strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")) {
-		t.note("the field now holds %q", clip(now, 200))
+		t.note("the field now holds %q", api.Clip(now, 200))
 	}
 	return "", nil
 }
@@ -471,6 +474,7 @@ var modBits = map[string]int{"Alt": 1, "Option": 1, "Control": 2, "Ctrl": 2, "Me
 // An agent gets no copy or paste: the clipboard is the person's, and may hold a
 // password.
 var agentEdits = map[string]string{"a": "selectAll", "z": "undo"}
+
 var personEdits = map[string]string{"a": "selectAll", "z": "undo", "c": "copy", "x": "cut"}
 
 func (t *tab) press(ctx context.Context, combo string) error {
@@ -482,7 +486,7 @@ func (t *tab) press(ctx context.Context, combo string) error {
 	for _, m := range parts[:len(parts)-1] {
 		bit, ok := modBits[m]
 		if !ok {
-			return failf(exitUsage, "%s is not a modifier; use Alt, Control, Meta or Shift", m)
+			return api.Failf(api.ExitUsage, "%s is not a modifier; use Alt, Control, Meta or Shift", m)
 		}
 		mods |= bit
 	}
@@ -494,7 +498,7 @@ func (t *tab) press(ctx context.Context, combo string) error {
 	}
 	if !ok {
 		if utf8.RuneCountInString(name) != 1 {
-			return failf(exitUsage, "%s is not a key; use a character, or Enter, Tab, Escape, ArrowDown, F5 and the like", name)
+			return api.Failf(api.ExitUsage, "%s is not a key; use a character, or Enter, Tab, Escape, ArrowDown, F5 and the like", name)
 		}
 		k = keyDef{text: name}
 		if c := strings.ToUpper(name)[0]; c >= 'A' && c <= 'Z' {
@@ -511,10 +515,10 @@ func (t *tab) press(ctx context.Context, combo string) error {
 		ev["commands"] = []string{c}
 	}
 	sid := t.focused(ctx)
-	if err := t.b.call(ctx, sid, "Input.dispatchKeyEvent", ev, nil); err != nil {
+	if err := t.b.Call(ctx, sid, "Input.dispatchKeyEvent", ev, nil); err != nil {
 		return err
 	}
-	return t.b.call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
+	return t.b.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
 }
 
 // focused is the process that should get the keyboard: an out-of-process frame
@@ -534,8 +538,8 @@ func (t *tab) focused(ctx context.Context) string {
 		// Asked in a world the frame cannot reach: it could claim the keyboard otherwise.
 		var w struct{ ExecutionContextID int }
 		var r evalReply
-		if t.b.call(ctx, sid, "Page.createIsolatedWorld", map[string]any{"frameId": k[0], "worldName": "handwheel"}, &w) == nil &&
-			t.b.call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "expression": "document.hasFocus() && !!document.activeElement && document.activeElement !== document.body", "returnByValue": true}, &r) == nil && string(r.Result.Value) == "true" {
+		if t.b.Call(ctx, sid, "Page.createIsolatedWorld", map[string]any{"frameId": k[0], "worldName": "handwheel"}, &w) == nil &&
+			t.b.Call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "expression": "document.hasFocus() && !!document.activeElement && document.activeElement !== document.body", "returnByValue": true}, &r) == nil && string(r.Result.Value) == "true" {
 			return sid
 		}
 	}
@@ -544,81 +548,6 @@ func (t *tab) focused(ctx context.Context) string {
 
 func (t *tab) wheel(ctx context.Context, p point, dx, dy float64, mods int) error {
 	return t.call(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": p.x, "y": p.y, "deltaX": dx, "deltaY": dy, "modifiers": mods}, nil)
-}
-
-type emulation struct {
-	W, H         int
-	DPR          float64
-	Mobile       bool
-	Scheme       string
-	ReduceMotion bool
-	CPU          float64
-	Offline      bool
-	Net          string
-	Geo          bool
-	Lat, Lon     float64
-	Locale, Zone string
-	Agent        string
-}
-
-// lines are the connections a page can be slowed to: latency in milliseconds, then
-// bytes a second down and up, as Chromium's own tools set them.
-var lines = map[string][3]float64{"": {0, -1, -1}, "3g": {562.5, 180000, 84375}, "4g": {165, 1012500, 168750}}
-
-var systemPart = regexp.MustCompile(`\([^)]*\)`)
-
-func media(scheme, motion string) map[string]any {
-	return map[string]any{"features": []map[string]string{
-		{"name": "prefers-color-scheme", "value": firstOf(scheme, "light")}, {"name": "prefers-reduced-motion", "value": motion}}}
-}
-
-func (t *tab) emulate(ctx context.Context, e emulation) error {
-	t.mu.Lock()
-	t.emu = e
-	t.mu.Unlock()
-	var err error
-	if e.W == 0 && e.DPR == 0 && !e.Mobile {
-		err = t.call(ctx, "Emulation.clearDeviceMetricsOverride", nil, nil)
-	} else {
-		err = t.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": e.W, "height": e.H, "deviceScaleFactor": e.DPR, "mobile": e.Mobile}, nil)
-	}
-	if err != nil {
-		return err
-	}
-	phone := ""
-	if e.Mobile { // a site may choose its layout by this alone
-		phone = strings.Replace(systemPart.ReplaceAllString(t.b.agent, "(Linux; Android 10; K)"), " Safari/", " Mobile Safari/", 1)
-	}
-	motion := ""
-	if e.ReduceMotion {
-		motion = "reduce"
-	}
-	for _, c := range []struct {
-		m string
-		p any
-	}{
-		{"Emulation.setTouchEmulationEnabled", map[string]any{"enabled": e.Mobile}},
-		{"Emulation.setEmulatedMedia", media(e.Scheme, motion)},
-		{"Emulation.setCPUThrottlingRate", map[string]any{"rate": max(e.CPU, 1)}},
-		{"Network.emulateNetworkConditions", map[string]any{"offline": e.Offline, "latency": lines[e.Net][0], "downloadThroughput": lines[e.Net][1], "uploadThroughput": lines[e.Net][2]}},
-		{"Emulation.setLocaleOverride", map[string]any{"locale": e.Locale}},
-		{"Emulation.setTimezoneOverride", map[string]any{"timezoneId": e.Zone}},
-		{"Emulation.setUserAgentOverride", map[string]any{"userAgent": firstOf(e.Agent, phone), "acceptLanguage": e.Locale}},
-	} {
-		if err := t.call(ctx, c.m, c.p, nil); err != nil {
-			return err
-		}
-	}
-	if !e.Geo {
-		return t.call(ctx, "Emulation.setGeolocationOverride", nil, nil) // with no place, there is none
-	}
-	t.s.mu.Lock()
-	id := t.s.ctxID
-	t.s.mu.Unlock()
-	if err := t.b.call(ctx, "", "Browser.grantPermissions", map[string]any{"permissions": []string{"geolocation"}, "browserContextId": id}, nil); err != nil {
-		return err
-	}
-	return t.call(ctx, "Emulation.setGeolocationOverride", map[string]any{"latitude": e.Lat, "longitude": e.Lon, "accuracy": 20}, nil)
 }
 
 func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byte, error) {
@@ -639,7 +568,7 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 			return nil, err
 		}
 		if n.sid != t.sid {
-			return nil, failf(exitUsage, "%s is inside another site's frame; take the whole page", target)
+			return nil, api.Failf(api.ExitUsage, "%s is inside another site's frame; take the whole page", target)
 		}
 		// Measured by the browser: an element in a frame knows its place in that frame only.
 		var q struct{ Quads [][]float64 }
@@ -657,7 +586,7 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 			}
 		}
 		if r-l < 1 || b-u < 1 {
-			return nil, failf(exitUsage, "%s is not visible", target)
+			return nil, api.Failf(api.ExitUsage, "%s is not visible", target)
 		}
 		p["clip"] = map[string]any{"x": l + at[0], "y": u + at[1], "width": r - l, "height": b - u, "scale": 1}
 		p["captureBeyondViewport"] = true
@@ -703,7 +632,7 @@ func (t *tab) evalText(ctx context.Context, src string) (string, error) {
 		var v evalReply
 		fn := `async function () { const v = typeof this === 'function' ? await this() : this; return v instanceof Node ? v.outerHTML || v.textContent : v instanceof Error ? String(v) : v }`
 		if err := t.call(ctx, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": fn, "objectId": r.Result.ObjectID, "returnByValue": true, "awaitPromise": true}, &v); err != nil {
-			return "", failf(exitBug, "the value of %s cannot be returned: %v", clip(string(q), 80), err)
+			return "", api.Failf(api.ExitBug, "the value of %s cannot be returned: %v", api.Clip(string(q), 80), err)
 		}
 		if err := v.err(); err != nil {
 			return "", err
@@ -721,4 +650,164 @@ func (t *tab) evalText(ctx context.Context, src string) (string, error) {
 		return s, nil
 	}
 	return string(r.Result.Value), nil
+}
+
+// act runs an action and waits for the navigation it may have started.
+func act(ctx context.Context, s *session, o api.Options, do func(*tab) error) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	navs, opens, wants, loader := t.navs, t.opens, t.wants, t.loader
+	t.dialogOK, t.dialogIn = o.Has("accept") || o.Has("answer"), o.Flag["answer"]
+	t.mu.Unlock()
+	s.mu.Lock()
+	files := len(s.files)
+	s.mu.Unlock()
+	if o.Script {
+		// Before and after: the page may move on while the script is on its way.
+		s.scripted(t)
+		defer s.scripted(t)
+	}
+	defer func() { // an agreement is for this action's dialog, not for the next one
+		t.mu.Lock()
+		t.dialogOK, t.dialogIn = false, ""
+		t.mu.Unlock()
+	}()
+	if err := do(t); err != nil {
+		return err
+	}
+	ticks := 4
+	if o.Script { // a script that navigates has said so by the time it returns
+		ticks = 1
+	}
+	t.settle(ctx, navs, opens, wants, ticks)
+	t.mu.Lock()
+	stayed := t.navs != navs && t.loader == loader
+	t.mu.Unlock()
+	s.arrived(ctx, files, stayed)
+	return nil
+}
+
+func doDrag(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	return act(ctx, s, o, func(t *tab) error { return t.drag(ctx, o.Pos[0], o.Pos[1]) })
+}
+
+func doClick(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	button, n := "left", 1
+	if o.Has("right") {
+		button = "right"
+	}
+	if o.Has("double") {
+		n = 2
+	}
+	return act(ctx, s, o, func(t *tab) error { return t.click(ctx, o.Pos[0], button, n) })
+}
+
+func doFill(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	return act(ctx, s, o, func(t *tab) (err error) { r.Text, err = t.fill(ctx, o.Pos[0], o.Pos[1]); return err })
+}
+
+func doType(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	return act(ctx, s, o, func(t *tab) error {
+		for _, c := range o.Pos[0] {
+			var err error
+			switch {
+			case c == '\n':
+				err = t.press(ctx, "Enter")
+			case c < 0x80:
+				err = t.press(ctx, string(c))
+			default:
+				err = t.b.Call(ctx, t.focused(ctx), "Input.insertText", map[string]any{"text": string(c)}, nil)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func doPress(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	return act(ctx, s, o, func(t *tab) error { return t.press(ctx, o.Pos[0]) })
+}
+
+func doHover(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	return act(ctx, s, o, func(t *tab) error {
+		n, p, err := t.aim(ctx, o.Pos[0])
+		if err != nil {
+			return err
+		}
+		return t.mouse(ctx, n.sid, "mouseMoved", p, "", 0, 0)
+	})
+}
+
+func doCheck(want bool) func(context.Context, *session, api.Options, *api.Call, *api.Reply) error {
+	const state = `function () { return this.type === 'checkbox' || this.type === 'radio' ? this.checked : this.ariaChecked === 'true' }`
+	return func(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+		return act(ctx, s, o, func(t *tab) error {
+			n, err := t.one(ctx, o.Pos[0])
+			if err != nil {
+				return err
+			}
+			var on bool
+			if err := t.on(ctx, n, state, &on); err != nil {
+				return err
+			}
+			if on == want {
+				r.Text = "it already was"
+				return nil
+			}
+			if err := t.click(ctx, o.Pos[0], "left", 1); err != nil {
+				return err
+			}
+			if err := t.on(ctx, n, state, &on); err == nil && on != want {
+				return api.Failf(api.ExitBug, "%s did not change when clicked", o.Pos[0])
+			}
+			return nil
+		})
+	}
+}
+
+// pane finds what scrolls: the document or, in an application that fills the window,
+// its largest part that scrolls by itself.
+const pane = `const d = document.scrollingElement || document.documentElement
+  let e = d
+  if (d.scrollHeight <= innerHeight + 1) {
+    let most = 0
+    for (const x of document.querySelectorAll('*')) {
+      if (x === d || x === document.body || x.scrollHeight <= x.clientHeight + 1 || x.clientHeight * x.clientWidth <= most) continue
+      if (!/auto|scroll/.test(getComputedStyle(x).overflowY) || !x.checkVisibility({ visibilityProperty: true })) continue
+      e = x; most = x.clientHeight * x.clientWidth
+    }
+  }
+  const high = e === d ? innerHeight : e.clientHeight;`
+
+func doScroll(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	to := map[string]string{"down": "e.scrollTop + high * .9", "up": "e.scrollTop - high * .9", "top": "0", "bottom": "e.scrollHeight"}[o.Pos[0]]
+	if to != "" {
+		err = t.eval(ctx, "{"+pane+" e.scrollTo({top: "+to+", behavior: 'instant'}) }", nil)
+	} else {
+		var n node
+		if n, err = t.one(ctx, o.Pos[0]); err == nil {
+			err = t.on(ctx, n, "function () { this.scrollIntoView({block: 'center', behavior: 'instant'}) }", nil)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	var at []int
+	if err := t.eval(ctx, "(() => {"+pane+" return [Math.round(e.scrollTop), Math.max(0, e.scrollHeight - high), +(e !== d)] })()", &at); err != nil || len(at) != 3 {
+		return err
+	}
+	r.Text = fmt.Sprintf("at %d of %d px", at[0], at[1])
+	if at[2] == 1 {
+		r.Text += ", in the part of the page that scrolls"
+	}
+	return nil
 }

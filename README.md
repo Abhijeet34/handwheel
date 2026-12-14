@@ -24,7 +24,7 @@ handwheel install
 Each release carries a `checksums.txt`.
 On a Mac, use `curl` as above: the binaries are not signed by Apple's scheme, so macOS refuses one that a browser downloaded.
 
-To build it yourself, clone this repository and run `go build -trimpath -o ~/.local/bin/handwheel .` with Go 1.27.
+To build it yourself, clone this repository and run `go build -trimpath -o ~/.local/bin/handwheel ./cmd/handwheel` with Go 1.27.
 
 `handwheel install` is for macOS.
 It asks launchd to hold the port, so an agent inside a sandbox can use a browser it may not start itself; nothing runs until the first command, and the host exits after 15 idle minutes.

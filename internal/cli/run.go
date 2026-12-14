@@ -1,0 +1,92 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
+)
+
+func (c *client) batch(args []string, in io.Reader) int {
+	if len(args) == 1 && args[0] != "-" {
+		f, err := os.Open(args[0])
+		if err != nil {
+			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
+		}
+		defer f.Close()
+		in = f
+	}
+	sc := bufio.NewScanner(in)
+	sc.Buffer(nil, 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		words, err := splitWords(line)
+		if err == nil {
+			if _, ok := api.Commands[words[0]]; !ok && words[0] != "end" {
+				err = fmt.Errorf("there is no command %s", words[0])
+			}
+		}
+		if err != nil {
+			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: fmt.Sprintf("line %d: %v", n, err)})
+		}
+		if code := c.one(words); code != 0 {
+			fmt.Fprintf(c.err, "handwheel: stopped at line %d: %s\n", n, api.Clip(line, 200))
+			return code
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
+	}
+	return 0
+}
+
+// splitWords reads one line as a POSIX shell would split it, without expansions.
+func splitWords(line string) ([]string, error) {
+	var out []string
+	var b strings.Builder
+	var quote rune
+	word, esc := false, false
+	for _, r := range line {
+		switch {
+		case esc:
+			if quote == '"' && r != '"' && r != '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+			esc = false
+		case r == '\\' && quote != '\'':
+			esc, word = true, true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				b.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, word = r, true
+		case r == ' ' || r == '\t':
+			if word {
+				out = append(out, b.String())
+				b.Reset()
+				word = false
+			}
+		default:
+			b.WriteRune(r)
+			word = true
+		}
+	}
+	if quote != 0 || esc {
+		return nil, errors.New("a quote is not closed")
+	}
+	if word {
+		out = append(out, b.String())
+	}
+	return out, nil
+}

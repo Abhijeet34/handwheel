@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
 )
 
 type axValue struct{ Value any }
@@ -110,7 +112,7 @@ func (s *snapper) frame(sid, frameID string, root *node, depth int) error {
 		params["frameId"] = frameID
 	}
 	var r struct{ Nodes []*axNode }
-	if err := s.t.b.call(s.ctx, sid, "Accessibility.getFullAXTree", params, &r); err != nil {
+	if err := s.t.b.Call(s.ctx, sid, "Accessibility.getFullAXTree", params, &r); err != nil {
 		return err
 	}
 	if len(r.Nodes) == 0 {
@@ -249,7 +251,7 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 		name = ""
 	}
 	if name != "" {
-		fmt.Fprintf(&b, " %q", clip(name, 300))
+		fmt.Fprintf(&b, " %q", api.Clip(name, 300))
 	}
 	if act && n.BackendDOMNodeID != 0 {
 		nd := node{sid, n.BackendDOMNodeID}
@@ -257,7 +259,7 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 		s.found = append(s.found, found{nd, role, name})
 	}
 	if v := n.Value.str(); v != "" && v != name {
-		fmt.Fprintf(&b, " = %q", clip(v, 300))
+		fmt.Fprintf(&b, " = %q", api.Clip(v, 300))
 	}
 	for _, p := range []string{"checked", "pressed", "selected", "expanded", "disabled", "required", "invalid", "focused"} {
 		switch v := n.prop(p); {
@@ -272,7 +274,7 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 	}
 	// A link with no name at all still says where it leads.
 	if u := n.prop("url"); u != "" && role == "link" && (s.urls || n.Name.str() == "") {
-		b.WriteString(" -> " + clip(u, 200))
+		b.WriteString(" -> " + api.Clip(u, 200))
 	}
 	if h := map[string]string{"Date": "yyyy-mm-dd", "InputTime": "hh:mm"}[role]; h != "" {
 		b.WriteString(" fill as " + h)
@@ -336,12 +338,12 @@ func (s *snapper) child(sid string, n *axNode, depth, at int) {
 			Attributes []string
 		}
 	}
-	if s.t.b.call(s.ctx, sid, "DOM.describeNode", map[string]any{"backendNodeId": n.BackendDOMNodeID}, &d) != nil || d.Node.FrameID == "" {
+	if s.t.b.Call(s.ctx, sid, "DOM.describeNode", map[string]any{"backendNodeId": n.BackendDOMNodeID}, &d) != nil || d.Node.FrameID == "" {
 		return
 	}
 	for i := 0; i+1 < len(d.Node.Attributes) && !s.only; i += 2 {
 		if d.Node.Attributes[i] == "src" {
-			s.lines[at].text += " -> " + clip(d.Node.Attributes[i+1], 200)
+			s.lines[at].text += " -> " + api.Clip(d.Node.Attributes[i+1], 200)
 		}
 	}
 	s.t.mu.Lock()
@@ -363,9 +365,9 @@ func (t *tab) around(ctx context.Context, n node) (node, error) {
 	var obj struct{ Object remote }
 	var up evalReply
 	var d struct{ Node struct{ BackendNodeID int64 } }
-	if t.b.call(ctx, n.sid, "DOM.resolveNode", map[string]any{"backendNodeId": n.backend, "objectGroup": "hw"}, &obj) != nil ||
-		t.b.call(ctx, n.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function () { return this.parentElement || this.getRootNode().host }", "objectId": obj.Object.ObjectID, "objectGroup": "hw"}, &up) != nil ||
-		t.b.call(ctx, n.sid, "DOM.describeNode", map[string]any{"objectId": up.Result.ObjectID}, &d) != nil {
+	if t.b.Call(ctx, n.sid, "DOM.resolveNode", map[string]any{"backendNodeId": n.backend, "objectGroup": "hw"}, &obj) != nil ||
+		t.b.Call(ctx, n.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function () { return this.parentElement || this.getRootNode().host }", "objectId": obj.Object.ObjectID, "objectGroup": "hw"}, &up) != nil ||
+		t.b.Call(ctx, n.sid, "DOM.describeNode", map[string]any{"objectId": up.Result.ObjectID}, &d) != nil {
 		return node{}, errGone
 	}
 	return node{n.sid, d.Node.BackendNodeID}, nil
@@ -397,7 +399,7 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 		n, ok := t.refs[target]
 		t.mu.Unlock()
 		if !ok {
-			return node{}, failf(exitUsage, "%s is not on this page; run `handwheel snap` for current refs", target)
+			return node{}, api.Failf(api.ExitUsage, "%s is not on this page; run `handwheel snap` for current refs", target)
 		}
 		return n, nil
 	}
@@ -431,7 +433,7 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 		}
 		var refs []string
 		for _, f := range exact[:min(len(exact), 8)] {
-			refs = append(refs, fmt.Sprintf("%s %q", t.ref(f.n), clip(f.name, 60)))
+			refs = append(refs, fmt.Sprintf("%s %q", t.ref(f.n), api.Clip(f.name, 60)))
 		}
 		return node{}, ambiguous(target, len(exact), refs)
 	}
@@ -440,9 +442,9 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 	if err := t.eval(ctx, "document.querySelectorAll("+string(q)+").length", &count); err != nil {
 		if errors.As(err, new(*jsError)) {
 			if m := roleForm.FindStringSubmatch(target); m != nil {
-				return node{}, failf(exitUsage, "%s is not a role a target may use, and %q is no CSS selector; use a ref, or text:<words>", m[1], target)
+				return node{}, api.Failf(api.ExitUsage, "%s is not a role a target may use, and %q is no CSS selector; use a ref, or text:<words>", m[1], target)
 			}
-			return node{}, failf(exitUsage, "%q is not a ref, role:name or CSS selector", target)
+			return node{}, api.Failf(api.ExitUsage, "%q is not a ref, role:name or CSS selector", target)
 		}
 		return node{}, err
 	}
@@ -458,7 +460,7 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 			}
 			var said string
 			t.on(ctx, n, "function () { return (this.innerText || (this.type === 'password' ? '' : this.value) || '').trim().slice(0, 60) }", &said) //nolint:errcheck // a ref without its words still serves
-			refs = append(refs, fmt.Sprintf("%s %q", t.ref(n), clip(said, 60)))
+			refs = append(refs, fmt.Sprintf("%s %q", t.ref(n), api.Clip(said, 60)))
 		}
 		return node{}, ambiguous(target, count, refs)
 	}
@@ -466,7 +468,7 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 }
 
 func ambiguous(target string, n int, refs []string) error {
-	return &fail{many: true, code: exitUsage, msg: fmt.Sprintf("%s matches %d elements: %s", target, n, strings.Join(refs, ", "))}
+	return &api.Fail{Many: true, Code: api.ExitUsage, Msg: fmt.Sprintf("%s matches %d elements: %s", target, n, strings.Join(refs, ", "))}
 }
 
 // pick is the i-th element a quoted selector matches.

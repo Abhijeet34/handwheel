@@ -1,4 +1,5 @@
-package main
+// Package service has macOS start the host when a command needs it.
+package service
 
 import (
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
 )
 
 const label = "com.handwheel.host"
@@ -33,7 +36,7 @@ func plist(bin string) string {
 <key>EnvironmentVariables</key><dict>%s</dict>
 <key>StandardErrorPath</key><string>%s</string>
 </dict></plist>
-`, label, html.EscapeString(bin), port(), env, html.EscapeString(filepath.Join(stateDir(), "host.log")))
+`, label, html.EscapeString(bin), api.Port(), env, html.EscapeString(filepath.Join(api.StateDir(), "host.log")))
 }
 
 func agentPath() (string, error) {
@@ -51,7 +54,7 @@ func launchctl(args ...string) error {
 	return nil
 }
 
-func install(out io.Writer) error {
+func Install(out io.Writer) error {
 	path, err := agentPath()
 	if err != nil {
 		return err
@@ -61,7 +64,7 @@ func install(out io.Writer) error {
 		bin, err = filepath.EvalSymlinks(bin)
 	}
 	if err == nil {
-		err = os.MkdirAll(stateDir(), 0o700)
+		err = os.MkdirAll(api.StateDir(), 0o700)
 	}
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -71,8 +74,8 @@ func install(out io.Writer) error {
 	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	exec.Command("launchctl", "bootout", domain+"/"+label).Run() //nolint:errcheck // not being installed yet is the normal case
-	if running() {
-		return fmt.Errorf("port %d is in use; run `handwheel stop` first", port())
+	if api.Running() {
+		return fmt.Errorf("port %d is in use; run `handwheel stop` first", api.Port())
 	}
 	if err := os.WriteFile(path, []byte(plist(bin)), 0o644); err != nil {
 		return err
@@ -84,7 +87,7 @@ func install(out io.Writer) error {
 	return nil
 }
 
-func uninstall(out io.Writer) error {
+func Uninstall(out io.Writer) error {
 	path, err := agentPath()
 	if err != nil {
 		return err

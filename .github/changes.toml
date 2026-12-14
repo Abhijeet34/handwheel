@@ -3,9 +3,9 @@
 [[contract]]
 id = "commands"
 snapshot = "docs/reference/commands.md"
-sources = ["verbs.go", "main.go", "host.go"]
+sources = ["internal/api/commands.go", "internal/host/commands.go", "internal/cli/help.go"]
 
 [[contract]]
 id = "console"
 snapshot = "docs/reference/console.md"
-sources = ["host.go", "ui/app.js"]
+sources = ["internal/host/server.go", "internal/host/person.go", "ui/app.js"]

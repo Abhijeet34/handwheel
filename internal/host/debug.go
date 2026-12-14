@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
 )
 
 // Commands for working on a page, rather than with it.
@@ -21,28 +23,28 @@ type mock struct {
 	block  bool
 }
 
-func doMock(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
+func doMock(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err
 	}
-	if o.has("clear") {
+	if o.Has("clear") {
 		t.mu.Lock()
 		t.mocks = nil
 		t.mu.Unlock()
 		return t.call(ctx, "Fetch.disable", nil, nil)
 	}
-	if len(o.pos) == 0 || o.pos[0] == "" {
-		return failf(exitUsage, "usage: handwheel %s", verbs["mock"].use)
+	if len(o.Pos) == 0 || o.Pos[0] == "" {
+		return api.Failf(api.ExitUsage, "usage: handwheel %s", api.Commands["mock"].Use)
 	}
-	m := mock{part: o.pos[0], status: 200, body: o.flag["body"], block: o.has("block")}
-	if v, ok := o.flag["status"]; ok {
+	m := mock{part: o.Pos[0], status: 200, body: o.Flag["body"], block: o.Has("block")}
+	if v, ok := o.Flag["status"]; ok {
 		if m.status, err = strconv.Atoi(v); err != nil || m.status < 200 || m.status > 599 {
-			return failf(exitUsage, "--status takes a number from 200 to 599; got %s", v)
+			return api.Failf(api.ExitUsage, "--status takes a number from 200 to 599; got %s", v)
 		}
 	}
-	if m.block && (m.body != "" || o.has("status")) {
-		return failf(exitUsage, "--block sends no answer, so it takes no --status or --body")
+	if m.block && (m.body != "" || o.Has("status")) {
+		return api.Failf(api.ExitUsage, "--block sends no answer, so it takes no --status or --body")
 	}
 	t.mu.Lock()
 	size := len(m.body)
@@ -55,7 +57,7 @@ func doMock(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
 	}
 	t.mu.Unlock()
 	if full {
-		return failf(exitUsage, "a tab takes 100 mocks and 10 MB of answers; `handwheel mock --clear` starts again")
+		return api.Failf(api.ExitUsage, "a tab takes 100 mocks and 10 MB of answers; `handwheel mock --clear` starts again")
 	}
 	r.Text = "requests of this tab are answered here until `handwheel mock --clear`"
 	return t.call(ctx, "Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}, nil)
@@ -93,16 +95,16 @@ func (t *tab) answerMock(id, at, kind, frame, origin string) {
 			form = "application/json"
 		}
 		p["responseCode"], p["body"] = m.status, base64.StdEncoding.EncodeToString([]byte(m.body))
-		p["responsePhrase"] = firstOf(http.StatusText(m.status), "Mocked")
+		p["responsePhrase"] = api.FirstOf(http.StatusText(m.status), "Mocked")
 		p["responseHeaders"] = []map[string]string{
 			{"name": "Content-Type", "value": form}, {"name": "Cache-Control", "value": "no-store"},
-			{"name": "Access-Control-Allow-Origin", "value": firstOf(origin, "*")}, {"name": "Access-Control-Allow-Credentials", "value": "true"}}
+			{"name": "Access-Control-Allow-Origin", "value": api.FirstOf(origin, "*")}, {"name": "Access-Control-Allow-Credentials", "value": "true"}}
 	}
 	t.call(ctx, method, p, nil) //nolint:errcheck // the page may have given the request up
 }
 
 // doCookies says which cookies there are, never what they hold: a value is a sign-in.
-func doCookies(ctx context.Context, s *session, o opts, _ *call, r *reply) error {
+func doCookies(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err
@@ -110,8 +112,8 @@ func doCookies(ctx context.Context, s *session, o opts, _ *call, r *reply) error
 	s.mu.Lock()
 	id := s.ctxID
 	s.mu.Unlock()
-	if o.has("clear") {
-		return t.b.call(ctx, "", "Storage.clearCookies", map[string]any{"browserContextId": id}, nil)
+	if o.Has("clear") {
+		return t.b.Call(ctx, "", "Storage.clearCookies", map[string]any{"browserContextId": id}, nil)
 	}
 	var c struct {
 		Cookies []struct {
@@ -120,7 +122,7 @@ func doCookies(ctx context.Context, s *session, o opts, _ *call, r *reply) error
 			HTTPOnly, Secure, Session    bool
 		}
 	}
-	if err := t.b.call(ctx, "", "Storage.getCookies", map[string]any{"browserContextId": id}, &c); err != nil {
+	if err := t.b.Call(ctx, "", "Storage.getCookies", map[string]any{"browserContextId": id}, &c); err != nil {
 		return err
 	}
 	var b strings.Builder
@@ -129,7 +131,7 @@ func doCookies(ctx context.Context, s *session, o opts, _ *call, r *reply) error
 		if !k.Session {
 			ends = "until " + time.Unix(int64(k.Expires), 0).UTC().Format("2006-01-02 15:04") + "Z"
 		}
-		fmt.Fprintf(&b, "%s%s %s %s", k.Domain, k.Path, clip(k.Name, 100), ends)
+		fmt.Fprintf(&b, "%s%s %s %s", k.Domain, k.Path, api.Clip(k.Name, 100), ends)
 		for _, f := range []struct {
 			on   bool
 			word string
@@ -179,7 +181,7 @@ const timings = `(async () => {
   return out.join('\n')
 })()`
 
-func doPerf(ctx context.Context, s *session, _ opts, _ *call, r *reply) error {
+func doPerf(ctx context.Context, s *session, _ api.Options, _ *api.Call, r *api.Reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err
@@ -224,7 +226,7 @@ const faint = `(() => {
   return [out, low]
 })()`
 
-func doAudit(ctx context.Context, s *session, _ opts, _ *call, r *reply) error {
+func doAudit(ctx context.Context, s *session, _ api.Options, _ *api.Call, r *api.Reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err

@@ -1,7 +1,7 @@
 # Purpose and design
 
 handwheel exists so that a coding agent can use a real browser without being trusted with yours.
-It owns three things: the commands an agent types (`main.go`, `verbs.go`), the host that runs the browsers (`host.go`, `session.go`), and the console where a person takes over (`ui/`).
+It owns three things: the commands an agent types (`internal/api`, `internal/cli`), the host that runs the browsers (`internal/host`), and the console where a person takes over (`ui/`).
 
 I built it because the tools I had each failed in one of two ways.
 A browser extension drives your own signed-in browser, and stops working when it disconnects.
@@ -14,9 +14,9 @@ Each goal has a check that fails when it is missed.
 | Goal | Check |
 |---|---|
 | An agent finishes real browser work from `handwheel help` alone | `go run ./evals` scores ten tasks by what reached the server |
-| A page cannot take over: not the agent, the network, or another session | The egress, marking and takeover tests in `handwheel_test.go` |
+| A page cannot take over: not the agent, the network, or another session | The egress, marking and takeover tests in `internal/host` and `internal/egress` |
 | A person can tell who is driving, and change it in one action | The takeover tests, and the review recorded in [the console's design](console-design.md) |
-| Cheap to use | `go test -bench .` times the common commands; a reply stops at 24,000 bytes unless asked for more |
+| Cheap to use | `go test -bench . ./internal/host` times the common commands; a reply stops at 24,000 bytes unless asked for more |
 | Nothing to audit but this repository | `go.mod` requires nothing |
 
 ## Not goals

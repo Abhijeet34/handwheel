@@ -1,15 +1,16 @@
-package main
+package host
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
 )
 
 // node is an element as the browser names it: stable for the element's life,
@@ -74,7 +75,7 @@ type netReq struct {
 const keep = 500 // console lines and requests kept per tab
 
 func (t *tab) call(ctx context.Context, method string, params, out any) error {
-	return t.b.call(ctx, t.sid, method, params, out)
+	return t.b.Call(ctx, t.sid, method, params, out)
 }
 
 // prepare turns on what one page or out-of-process frame must report, then lets
@@ -95,7 +96,7 @@ func (t *tab) prepare(ctx context.Context, sid string) {
 		{"Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}},
 		{"Runtime.runIfWaitingForDebugger", nil},
 	} {
-		waits = append(waits, t.b.send(sid, c.m, c.p))
+		waits = append(waits, t.b.Send(sid, c.m, c.p))
 	}
 	for _, w := range waits {
 		w(ctx, nil) //nolint:errcheck // see above
@@ -190,13 +191,13 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		if p.Frame.ParentID != "" || sid != t.sid {
 			return
 		}
-		t.frame, t.loader, t.url, t.crashed = p.Frame.ID, p.Frame.LoaderID, bare(firstOf(p.Frame.UnreachableURL, p.Frame.URL)), false
+		t.frame, t.loader, t.url, t.crashed = p.Frame.ID, p.Frame.LoaderID, bare(api.FirstOf(p.Frame.UnreachableURL, p.Frame.URL)), false
 		// nextRef keeps counting: a ref from the last page must fail here, never
 		// name a different element that happened to get the same number.
 		t.refs, t.byNode = map[string]node{}, map[node]string{}
 		t.was, t.subs = nil, map[string]bool{}
 		if len(t.console) > 0 {
-			t.log("--- " + clip(t.url, 200))
+			t.log("--- " + api.Clip(t.url, 200))
 		}
 		t.inflight, t.quiet = map[string]bool{}, time.Now()
 		if p.Type == "BackForwardCacheRestore" { // a page brought back whole loads nothing
@@ -241,7 +242,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 	case "Page.javascriptDialogOpening":
 		agreed, answer := t.dialogOK, t.dialogIn
 		t.dialogOK, t.dialogIn = false, ""
-		d := &dialog{Kind: p.Type, Text: clip(p.Message, 2000), Hint: clip(p.DefaultPrompt, 300), Tab: t.id, t: t, sid: sid}
+		d := &dialog{Kind: p.Type, Text: api.Clip(p.Message, 2000), Hint: api.Clip(p.DefaultPrompt, 300), Tab: t.id, t: t, sid: sid}
 		if t.s.asks.Load() && p.Type != "beforeunload" {
 			t.dialog = d
 			go t.s.changed()
@@ -254,12 +255,12 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			if a.Value != nil {
 				parts = append(parts, fmt.Sprint(a.Value))
 			} else {
-				parts = append(parts, firstOf(a.Description, a.Type))
+				parts = append(parts, api.FirstOf(a.Description, a.Type))
 			}
 		}
-		t.log(p.Type + ": " + clip(strings.Join(parts, " "), 2000))
+		t.log(p.Type + ": " + api.Clip(strings.Join(parts, " "), 2000))
 	case "Runtime.exceptionThrown":
-		t.log("exception: " + clip(firstOf(p.ExceptionDetails.Exception.Description, p.ExceptionDetails.Text), 2000))
+		t.log("exception: " + api.Clip(api.FirstOf(p.ExceptionDetails.Exception.Description, p.ExceptionDetails.Text), 2000))
 	case "Network.requestWillBeSent":
 		if strings.HasPrefix(p.Request.URL, "data:") {
 			return
@@ -279,7 +280,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		}
 		if r := t.request(p.RequestID); r != nil {
 			r.status, r.kind = p.Response.Status, p.Type
-			r.tls, r.kex = p.Response.SecurityDetails.Protocol, firstOf(p.Response.SecurityDetails.KeyExchangeGroup, p.Response.SecurityDetails.KeyExchange)
+			r.tls, r.kex = p.Response.SecurityDetails.Protocol, api.FirstOf(p.Response.SecurityDetails.KeyExchangeGroup, p.Response.SecurityDetails.KeyExchange)
 		}
 	case "Network.loadingFinished", "Network.loadingFailed":
 		delete(t.inflight, p.RequestID)
@@ -299,24 +300,13 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		if err != nil || !isOwn(u.Hostname()) {
 			t.badCert = p.ErrorType
 		}
-		t.b.send(sid, "Security.handleCertificateError", map[string]any{"eventId": p.EventID, "action": do})
+		t.b.Send(sid, "Security.handleCertificateError", map[string]any{"eventId": p.EventID, "action": do})
 	case "Input.dragIntercepted":
 		select {
 		case t.drags <- p.Data:
 		default: // a page's drag nobody asked for
 		}
 	}
-}
-
-// asked answers a page's dialog for the agent.
-func (t *tab) asked(d *dialog, agreed bool, answer string) {
-	if d.Kind == "alert" || d.Kind == "beforeunload" || agreed {
-		t.note("%s dialog accepted: %q", d.Kind, clip(d.Text, 300))
-		d.answer(true, answer)
-		return
-	}
-	t.note("%s dialog dismissed: %q; run it again with --accept to agree", d.Kind, clip(d.Text, 300))
-	d.answer(false, "")
 }
 
 // drop forgets what the page logged and loaded while the person drove. What came before
@@ -342,7 +332,7 @@ func (t *tab) waiting() string {
 	var out []string
 	for i := len(t.net) - 1; i >= 0 && len(out) < 3; i-- {
 		if q := t.net[i]; t.inflight[q.id] {
-			out = append(out, strconv.Quote(clip(q.url, 100)))
+			out = append(out, strconv.Quote(api.Clip(q.url, 100)))
 		}
 	}
 	if len(out) == 0 {
@@ -358,288 +348,4 @@ func (t *tab) request(id string) *netReq {
 		}
 	}
 	return nil
-}
-
-func (t *tab) refreshTitle() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var title string
-	if t.eval(ctx, "document.title", &title) != nil {
-		return
-	}
-	t.mu.Lock()
-	was := t.title
-	t.title = title
-	t.mu.Unlock()
-	if was != title {
-		t.s.changed()
-	}
-}
-
-// titleOutside is the title as the browser knows it, which a busy page cannot hold up.
-func (t *tab) titleOutside() (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	var r struct{ TargetInfo targetInfo }
-	if t.b.call(ctx, "", "Target.getTargetInfo", map[string]any{"targetId": t.id}, &r) != nil {
-		return "", false
-	}
-	// A page without a title gets its address for one, which is not what it says of itself.
-	return r.TargetInfo.Title, r.TargetInfo.Title != "" && !strings.HasSuffix(r.TargetInfo.URL, r.TargetInfo.Title)
-}
-
-// fail is an outcome the agent must act on, with its exit code.
-type fail struct {
-	many bool // a target matched more than one element
-	code int
-	msg  string
-}
-
-func (f *fail) Error() string { return f.msg }
-
-const (
-	exitBug     = 1 // anything unforeseen
-	exitUsage   = 2
-	exitHost    = 3 // no host, no browser, no page
-	exitCrashed = 4 // the page crashed or does not answer
-	exitTimeout = 5
-	exitBlocked = 6 // the egress policy refused it
-	exitHuman   = 7 // a person is driving
-)
-
-func failf(code int, format string, a ...any) error {
-	return &fail{code: code, msg: fmt.Sprintf(format, a...)}
-}
-
-type jsError struct{ text string }
-
-func (e *jsError) Error() string { return e.text }
-
-type remote struct {
-	Type, Subtype, ObjectID, Description string
-	Value                                json.RawMessage
-	UnserializableValue                  string
-}
-
-type evalReply struct {
-	Result           remote
-	ExceptionDetails *struct {
-		Text      string
-		Exception remote
-	}
-}
-
-func (r *evalReply) err() error {
-	if r.ExceptionDetails == nil {
-		return nil
-	}
-	e := r.ExceptionDetails
-	return &jsError{firstOf(e.Exception.Description, string(e.Exception.Value), e.Text)}
-}
-
-func (t *tab) eval(ctx context.Context, expr string, out any) error {
-	var r evalReply
-	err := t.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true, "awaitPromise": true}, &r)
-	if err == nil {
-		err = r.err()
-	}
-	if err != nil || out == nil || r.Result.Value == nil {
-		return err
-	}
-	return json.Unmarshal(r.Result.Value, out)
-}
-
-// on runs a JavaScript function with the element as `this`.
-func (t *tab) on(ctx context.Context, n node, fn string, out any, args ...any) error {
-	var obj struct{ Object remote }
-	if err := t.b.call(ctx, n.sid, "DOM.resolveNode", map[string]any{"backendNodeId": n.backend, "objectGroup": "hw"}, &obj); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errGone
-	}
-	defer t.b.call(ctx, n.sid, "Runtime.releaseObject", map[string]any{"objectId": obj.Object.ObjectID}, nil) //nolint:errcheck // freed with the page otherwise
-	list := make([]map[string]any, 0, len(args))
-	for _, a := range args {
-		list = append(list, map[string]any{"value": a})
-	}
-	var r evalReply
-	err := t.b.call(ctx, n.sid, "Runtime.callFunctionOn", map[string]any{
-		"functionDeclaration": fn, "objectId": obj.Object.ObjectID, "arguments": list, "returnByValue": true, "awaitPromise": true}, &r)
-	if err == nil {
-		err = r.err()
-	}
-	if err != nil || out == nil || r.Result.Value == nil {
-		return err
-	}
-	return json.Unmarshal(r.Result.Value, out)
-}
-
-// errPartial is a page that opened and is usable, but whose load has not ended.
-var errPartial = errors.New("some of the page is still loading; `handwheel wait` for what you need")
-
-var errGone = errors.New("the element is no longer on the page")
-
-// answers tells a page that is slow from one that is stuck.
-func (t *tab) answers() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	return t.eval(ctx, "1", nil) == nil
-}
-
-// navigate loads url and waits for its load event.
-func (t *tab) navigate(ctx context.Context, to string) error {
-	t.mu.Lock()
-	t.status, t.badCert = 0, ""
-	t.mu.Unlock()
-	var r struct{ FrameID, LoaderID, ErrorText string }
-	if err := t.call(ctx, "Page.navigate", map[string]any{"url": to}, &r); err != nil {
-		// Until it is stopped, an unanswered navigation also holds the page it would replace.
-		c, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		t.call(c, "Page.stopLoading", nil, nil) //nolint:errcheck // a page that is truly stuck is found out next
-		return err
-	}
-	t.mu.Lock()
-	t.frame = r.FrameID
-	t.mu.Unlock()
-	if r.ErrorText != "" {
-		if r.ErrorText == "net::ERR_INVALID_AUTH_CREDENTIALS" {
-			return failf(exitHost, "%s asks for a name and password: `handwheel open https://name:password@host/`; no result or log repeats them", bare(to))
-		}
-		t.mu.Lock()
-		bad := t.badCert
-		t.mu.Unlock()
-		if bad != "" {
-			return failf(exitHost, "%s did not load: its certificate is not valid (%s)", bare(to), strings.TrimPrefix(bad, "net::"))
-		}
-		if r.ErrorText == "net::ERR_ABORTED" {
-			t.note("the page did not change: that address began a download or sent nothing")
-			return nil
-		}
-		return failf(exitHost, "%s did not load: %s", bare(to), strings.TrimPrefix(r.ErrorText, "net::"))
-	}
-	if r.LoaderID == "" {
-		return nil // within the same document
-	}
-	err := t.until(ctx, func() bool { return t.loaded == r.LoaderID || (t.loader == r.LoaderID && t.usable()) })
-	t.mu.Lock()
-	arrived, loading := t.loader == r.LoaderID, t.loading
-	t.mu.Unlock()
-	if arrived && (err == nil && loading || errors.Is(err, context.DeadlineExceeded) && t.answers()) {
-		return errPartial
-	}
-	return err
-}
-
-// usable says a page is worth acting on, under t.mu: it has loaded, or its document
-// has been whole for a while and only slow pictures and adverts are missing. Those
-// held the load event of a news page for 21 seconds, and an agent needs none of them.
-func (t *tab) usable() bool {
-	return !t.loading || (!t.dom.IsZero() && time.Since(t.dom) > 1500*time.Millisecond)
-}
-
-// bare is an address without the name and password it may carry.
-func bare(raw string) string {
-	if !strings.Contains(raw, "@") {
-		return raw
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = nil
-	return u.String()
-}
-
-// botCheck recognises a page served in place of the one asked for.
-func botCheck(at string, headers map[string]string) bool {
-	for k, v := range headers {
-		if strings.EqualFold(k, "cf-mitigated") && v == "challenge" {
-			return true
-		}
-	}
-	return strings.HasPrefix(at, "https://www.google.com/sorry/")
-}
-
-// until polls a condition over the tab's event state, under its lock.
-func (t *tab) until(ctx context.Context, ok func() bool) error {
-	for {
-		t.mu.Lock()
-		done, crashed := ok(), t.crashed
-		t.mu.Unlock()
-		switch {
-		case crashed:
-			return failf(exitCrashed, "the page crashed; `handwheel open <url>` starts it again")
-		case done:
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.b.done:
-			return errBrowserGone
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
-// finish waits for a page an action led to, and says so when some of it is missing.
-func (t *tab) finish(ctx context.Context, ok func() bool) {
-	err := t.until(ctx, ok)
-	t.mu.Lock()
-	loading := t.loading
-	t.mu.Unlock()
-	if err != nil || loading {
-		t.note("%s", errPartial)
-	}
-}
-
-// settle gives an action's consequences a moment: if it started a navigation or
-// opened a window, that page's load is part of the action. One it has asked for is
-// given 3 seconds to start, as a slow machine may take that long to send a form.
-func (t *tab) settle(ctx context.Context, navs, opens, wants, ticks int) {
-	for i := 0; i < ticks; i++ {
-		time.Sleep(10 * time.Millisecond)
-		t.mu.Lock()
-		moved, opened := t.navs != navs, t.opens != opens
-		if t.wants != wants && ctx.Err() == nil {
-			ticks = 300
-		}
-		t.mu.Unlock()
-		if opened {
-			for i := 0; i < 200 && ctx.Err() == nil; i++ {
-				if n, err := t.s.page(); err == nil && n != t {
-					c, cancel := context.WithTimeout(ctx, 10*time.Second)
-					defer cancel()
-					n.finish(c, func() bool { return n.loader != "" && n.usable() })
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			return
-		}
-		if moved {
-			c, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			t.finish(c, t.usable)
-			return
-		}
-	}
-}
-
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("... (%d more bytes)", len(s)-n)
-}
-
-func firstOf(s ...string) string {
-	for _, v := range s {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

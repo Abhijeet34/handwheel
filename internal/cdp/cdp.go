@@ -1,4 +1,5 @@
-package main
+// Package cdp speaks the Chrome DevTools Protocol over a browser's private pipe.
+package cdp
 
 import (
 	"bufio"
@@ -10,54 +11,57 @@ import (
 	"sync"
 )
 
-// cdp is one browser connection: NUL-separated JSON over the browser's private
+// Conn is one browser connection: NUL-separated JSON over the browser's private
 // pipe, every page multiplexed on it by session id. No debugging port exists,
 // so no other process and no web page can reach the browser's controls.
-type cdp struct {
+type Conn struct {
 	w       io.Writer
 	wmu     sync.Mutex
 	mu      sync.Mutex
 	id      int64
-	pending map[int64]chan cdpMsg
+	pending map[int64]chan message
 	onEvent func(session, method string, params json.RawMessage)
-	done    chan struct{}
+	Done    chan struct{}
 }
 
-type cdpMsg struct {
+type message struct {
 	ID      int64           `json:"id,omitempty"`
 	Session string          `json:"sessionId,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *cdpError       `json:"error,omitempty"`
+	Error   *Error          `json:"error,omitempty"`
 }
 
-type cdpError struct {
+// Error is the browser refusing a command.
+type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
-func (e *cdpError) Error() string { return e.Message }
+func (e *Error) Error() string { return e.Message }
 
-var errBrowserGone = errors.New("the browser exited")
+// ErrGone is every answer once the browser has exited.
+var ErrGone = errors.New("the browser exited")
 
-func newCDP(r io.Reader, w io.Writer, onEvent func(string, string, json.RawMessage)) *cdp {
-	c := &cdp{w: w, pending: map[int64]chan cdpMsg{}, onEvent: onEvent, done: make(chan struct{})}
+// New speaks over a pipe. onEvent is called for one event at a time, in order.
+func New(r io.Reader, w io.Writer, onEvent func(string, string, json.RawMessage)) *Conn {
+	c := &Conn{w: w, pending: map[int64]chan message{}, onEvent: onEvent, Done: make(chan struct{})}
 	go c.read(r)
 	return c
 }
 
-func (c *cdp) read(r io.Reader) {
+func (c *Conn) read(r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	// Events run in order on their own goroutine: a handler that sends a command
 	// would otherwise wait for a reply only this loop can deliver.
-	events := newQueue(func(m cdpMsg) { c.onEvent(m.Session, m.Method, m.Params) })
+	events := newQueue(func(m message) { c.onEvent(m.Session, m.Method, m.Params) })
 	for {
 		raw, err := br.ReadBytes(0)
 		if err != nil {
 			break
 		}
-		var m cdpMsg
+		var m message
 		if json.Unmarshal(raw[:len(raw)-1], &m) != nil {
 			continue
 		}
@@ -74,21 +78,21 @@ func (c *cdp) read(r io.Reader) {
 		}
 	}
 	events.close()
-	close(c.done)
+	close(c.Done)
 }
 
-// call sends one command and decodes its result into out, which may be nil.
-func (c *cdp) call(ctx context.Context, session, method string, params, out any) error {
+// Call sends one command and decodes its result into out, which may be nil.
+func (c *Conn) Call(ctx context.Context, session, method string, params, out any) error {
 	if err := ctx.Err(); err != nil {
 		return err // a command already stopped, perhaps by a person, must not act once more
 	}
-	return c.send(session, method, params)(ctx, out)
+	return c.Send(session, method, params)(ctx, out)
 }
 
-// send writes one command now and returns the wait for its reply, so several can
+// Send writes one command now and returns the wait for its reply, so several can
 // be in order on the pipe before the first is answered.
-func (c *cdp) send(session, method string, params any) func(ctx context.Context, out any) error {
-	ch := make(chan cdpMsg, 1)
+func (c *Conn) Send(session, method string, params any) func(ctx context.Context, out any) error {
+	ch := make(chan message, 1)
 	c.mu.Lock()
 	c.id++
 	id := c.id
@@ -110,7 +114,7 @@ func (c *cdp) send(session, method string, params any) func(ctx context.Context,
 	return func(ctx context.Context, out any) error {
 		if err != nil {
 			forget()
-			return errBrowserGone
+			return ErrGone
 		}
 		select {
 		case m := <-ch:
@@ -121,9 +125,9 @@ func (c *cdp) send(session, method string, params any) func(ctx context.Context,
 				return json.Unmarshal(m.Result, out)
 			}
 			return nil
-		case <-c.done:
+		case <-c.Done:
 			forget()
-			return errBrowserGone
+			return ErrGone
 		case <-ctx.Done():
 			forget()
 			return ctx.Err()
@@ -169,4 +173,5 @@ func (q *queue[T]) put(v T) {
 	q.mu.Unlock()
 	q.cond.Signal()
 }
+
 func (q *queue[T]) close() { q.mu.Lock(); q.closed = true; q.mu.Unlock(); q.cond.Signal() }

@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -12,12 +12,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Abhijeet34/handwheel/internal/cdp"
 )
 
 // browser is one Chromium-family process, started on demand and stopped when no
 // session uses it. Headless and headed sessions each get their own.
 type browser struct {
-	*cdp
+	*cdp.Conn
 	cmd     *exec.Cmd
 	dir     string
 	version string
@@ -110,18 +112,18 @@ func startBrowser(ctx context.Context, headed bool) (*browser, error) {
 	inR.Close()
 	outW.Close()
 	b := &browser{cmd: cmd, dir: dir, owners: map[string]*tab{}, byCtx: map[string]*session{}}
-	b.cdp = newCDP(outR, inW, b.event)
+	b.Conn = cdp.New(outR, inW, b.event)
 	go func() { cmd.Wait(); inW.Close(); outR.Close(); os.RemoveAll(dir) }() //nolint:errcheck // its exit is the signal
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var v struct{ Product, UserAgent string }
-	if err := b.call(ctx, "", "Browser.getVersion", nil, &v); err != nil {
+	if err := b.Call(ctx, "", "Browser.getVersion", nil, &v); err != nil {
 		b.kill()
 		return nil, fmt.Errorf("%s did not answer on its control pipe: %w", filepath.Base(bin), err)
 	}
 	b.version, b.agent = v.Product, v.UserAgent
 	// Attached paused, so a popup is watched and routed before its first request.
-	if err := b.call(ctx, "", "Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}, nil); err != nil {
+	if err := b.Call(ctx, "", "Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}, nil); err != nil {
 		b.kill()
 		return nil, err
 	}
@@ -130,7 +132,7 @@ func startBrowser(ctx context.Context, headed bool) (*browser, error) {
 
 func (b *browser) alive() bool {
 	select {
-	case <-b.done:
+	case <-b.Done:
 		return false
 	default:
 		return true
@@ -141,7 +143,7 @@ func (b *browser) kill() {
 	syscall.Kill(-b.cmd.Process.Pid, syscall.SIGTERM) //nolint:errcheck // already gone is fine
 	go func() {
 		select {
-		case <-b.done:
+		case <-b.Done:
 		case <-time.After(5 * time.Second):
 			syscall.Kill(-b.cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // same
 		}
@@ -232,7 +234,7 @@ func (b *browser) attached(sid string, info targetInfo, parent, t *tab) {
 		parent.mu.Unlock()
 		parent.prepare(ctx, sid)
 	default:
-		b.call(ctx, sid, "Runtime.runIfWaitingForDebugger", nil, nil)                     //nolint:errcheck // a target that closed needs no resume
-		b.call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": sid}, nil) //nolint:errcheck // a worker that ended is already detached
+		b.Call(ctx, sid, "Runtime.runIfWaitingForDebugger", nil, nil)                     //nolint:errcheck // a target that closed needs no resume
+		b.Call(ctx, "", "Target.detachFromTarget", map[string]any{"sessionId": sid}, nil) //nolint:errcheck // a worker that ended is already detached
 	}
 }

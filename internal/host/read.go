@@ -1,0 +1,439 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Abhijeet34/handwheel/internal/api"
+	"github.com/Abhijeet34/handwheel/internal/cdp"
+)
+
+var reads = words("snap text eval shot log net tabs cookies perf audit")
+
+// one resolves a target without needing it clickable, waiting for it to exist.
+func (t *tab) one(ctx context.Context, target string) (node, error) {
+	for {
+		n, err := t.locate(ctx, target)
+		if err == nil || !errors.Is(err, errNone) {
+			return n, err
+		}
+		select {
+		case <-ctx.Done():
+			return node{}, t.timeout(target, errNone)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func doSnap(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	var root *node
+	if len(o.Pos) == 1 {
+		n, err := t.one(ctx, o.Pos[0])
+		if err != nil {
+			return err
+		}
+		root = &n
+	}
+	r.Page, _, err = t.snapshot(ctx, root, o.Has("i"), o.Has("urls"))
+	if err == nil && root == nil && !o.Has("i") && !o.Has("urls") {
+		lines := strings.Split(strings.TrimRight(r.Page, "\n"), "\n")
+		t.mu.Lock()
+		was := t.was
+		t.was = lines
+		t.mu.Unlock()
+		if o.Has("changed") && was != nil {
+			if r.Page = changes(was, lines); r.Page == "" {
+				r.Text = "nothing changed"
+			}
+			return nil
+		}
+	} else if o.Has("changed") {
+		return api.Failf(api.ExitUsage, "--changed compares whole snapshots, so it takes no target, -i or --urls")
+	}
+	if err == nil && r.Page == "" {
+		r.Text = "the page has nothing to show"
+		if o.Has("i") {
+			r.Text = "nothing here takes a ref; `handwheel snap` shows the words, and text:<words> names one"
+		}
+	}
+	if errors.Is(err, errGone) {
+		return api.Failf(api.ExitUsage, "%s is not in the accessibility tree: it is hidden or gone", o.Pos[0])
+	}
+	return err
+}
+
+// changes lists the lines only one of two snapshots has, in page order.
+func changes(was, now []string) string {
+	left := func(a, b []string, sign string) (out []string) {
+		n := map[string]int{}
+		for _, l := range b {
+			n[strings.TrimSpace(l)]++
+		}
+		for _, l := range a {
+			k := strings.TrimSpace(l)
+			if n[k]--; n[k] < 0 {
+				out = append(out, sign+" "+l)
+			}
+		}
+		return out
+	}
+	return strings.Join(append(left(was, now, "-"), left(now, was, "+")...), "\n")
+}
+
+// deepText is what an element shows, with what its components draw in shadow trees of
+// their own, which innerText leaves out. Those come after the text around them.
+const deepText = `function deep(e) {
+  const out = [e.innerText ?? '']
+  for (const h of [e, ...e.querySelectorAll('*')]) {
+    if (!h.shadowRoot || !h.checkVisibility()) continue
+    for (const c of h.shadowRoot.children) if (!['style', 'script', 'link', 'template'].includes(c.localName)) out.push(deep(c))
+  }
+  return out.map((t) => t.trim()).filter(Boolean).join('\\n')
+}`
+
+func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	if len(o.Pos) == 0 {
+		r.Page, err = t.words(ctx, true)
+		return err
+	}
+	n, err := t.one(ctx, o.Pos[0])
+	if err != nil {
+		return err
+	}
+	var got struct {
+		Text   string
+		Hidden bool
+	}
+	err = t.on(ctx, n, "function () { return { hidden: !this.checkVisibility({visibilityProperty: true}), text: 'value' in this && this.type !== 'password' && this.localName !== 'button' ? String(this.value) : ("+deepText+")(this) } }", &got)
+	if r.Page = got.Text; got.Hidden {
+		t.note("%s is hidden on the page", o.Pos[0])
+	}
+	return err
+}
+
+// words is the text of the page and of every frame in it that can be seen. Each is
+// read in a world of its own, which a page's script cannot reach to change the answer.
+// With heads, each frame's text comes under its address.
+func (t *tab) words(ctx context.Context, heads bool) (string, error) {
+	type tree struct {
+		Frame       struct{ ID, URL string }
+		ChildFrames []tree
+	}
+	var out []string
+	for i, sid := range t.sessions() {
+		var r struct{ FrameTree tree }
+		if err := t.b.Call(ctx, sid, "Page.getFrameTree", nil, &r); err != nil {
+			if i == 0 {
+				return "", err
+			}
+			continue // a frame that has just gone
+		}
+		var read func(f tree, top bool) error
+		read = func(f tree, top bool) error {
+			var w struct{ ExecutionContextID int }
+			var e evalReply
+			err := t.b.Call(ctx, sid, "Page.createIsolatedWorld", map[string]any{"frameId": f.Frame.ID, "worldName": "handwheel"}, &w)
+			if err == nil {
+				err = t.b.Call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "returnByValue": true,
+					"expression": "document.body && innerWidth > 2 && innerHeight > 2 ? (" + deepText + ")(document.body) : ''"}, &e)
+			}
+			if err != nil && (top || ctx.Err() != nil) {
+				return err
+			}
+			var text string
+			if e.Result.Value != nil {
+				if err := json.Unmarshal(e.Result.Value, &text); err != nil {
+					return err
+				}
+			}
+			if text = strings.TrimSpace(text); text != "" {
+				if !top && heads {
+					text = "frame " + api.Clip(f.Frame.URL, 200) + "\n" + text
+				}
+				out = append(out, text)
+			}
+			for _, c := range f.ChildFrames {
+				if err := read(c, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := read(r.FrameTree, i == 0); err != nil {
+			return "", err
+		}
+	}
+	return strings.Join(out, "\n\n"), nil
+}
+
+func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	what, ok := "", func() (bool, error) { return false, nil }
+	switch {
+	case o.Has("idle"):
+		what = "the network to go quiet"
+		ok = func() (bool, error) {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			return !t.loading && len(t.inflight) == 0 && time.Since(t.quiet) > 500*time.Millisecond, nil
+		}
+	case o.Has("url"):
+		what = "the address to contain " + o.Flag["url"]
+		ok = func() (bool, error) {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			return strings.Contains(t.url, o.Flag["url"]), nil
+		}
+	case o.Has("text"):
+		what = "the text " + strconv.Quote(o.Flag["text"])
+		ok = func() (bool, error) {
+			body, err := t.words(ctx, false)
+			if err != nil { // a page mid-navigation has nothing to read yet
+				if errors.Is(err, cdp.ErrGone) {
+					return false, err
+				}
+				return false, nil
+			}
+			return strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.Flag["text"]), " ")) != o.Has("gone"), nil
+		}
+	case len(o.Pos) == 1:
+		what = o.Pos[0]
+		ok = func() (bool, error) {
+			n, err := t.locate(ctx, o.Pos[0])
+			vis := false
+			if err == nil {
+				err = t.on(ctx, n, "function () { return this.checkVisibility({visibilityProperty: true}) }", &vis)
+			}
+			if x := (*api.Fail)(nil); errors.As(err, &x) && x.Many { // any of them will do, as nothing is done to it
+				vis, err = true, nil
+				if !roleForm.MatchString(o.Pos[0]) {
+					q, _ := json.Marshal(o.Pos[0])
+					err = t.eval(ctx, "[...document.querySelectorAll("+string(q)+")].some((e) => e.checkVisibility({visibilityProperty: true}))", &vis)
+				}
+			}
+			if errors.Is(err, errNone) || errors.Is(err, errGone) || (err != nil && refForm.MatchString(o.Pos[0])) {
+				return o.Has("gone"), nil
+			}
+			return vis != o.Has("gone"), err
+		}
+	default:
+		return api.Failf(api.ExitUsage, "usage: handwheel %s", api.Commands["wait"].Use)
+	}
+	for {
+		done, err := ok()
+		if done && err == nil {
+			return nil
+		}
+		if err != nil && ctx.Err() == nil {
+			var js *jsError
+			if !errors.As(err, &js) { // a page mid-navigation throws; a refused target does not
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && t.answers() {
+				gone := ""
+				if o.Has("gone") {
+					gone = " to go"
+				}
+				busy := ""
+				if o.Has("idle") {
+					busy = t.waiting()
+				}
+				return api.Failf(api.ExitTimeout, "waited for %s%s; it did not happen%s", what, gone, busy)
+			}
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func doEval(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	o.Script = true
+	return act(ctx, s, o, func(t *tab) (err error) { r.Page, err = t.evalText(ctx, o.Pos[0]); return err })
+}
+
+func doShot(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	format := map[string]string{".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".pdf": "pdf"}[strings.ToLower(filepath.Ext(o.Pos[0]))]
+	if format == "" {
+		return api.Failf(api.ExitUsage, "a shot is a .png, .jpg, .webp or .pdf file; got %s", o.Pos[0])
+	}
+	if o.Has("refs") {
+		clean, err := t.label(ctx)
+		defer clean()
+		if err != nil {
+			return err
+		}
+	}
+	r.File, err = t.shot(ctx, format, o.Flag["target"], o.Has("full"))
+	return err
+}
+
+func doLog(_ context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for _, l := range t.console {
+		if !o.Has("errors") || strings.HasPrefix(l, "error") || strings.HasPrefix(l, "exception") || strings.HasPrefix(l, "assert") {
+			out = append(out, l)
+		}
+	}
+	r.Page = strings.Join(out, "\n")
+	r.Text = fmt.Sprintf("%d lines", len(out))
+	if t.dropped > 0 {
+		r.Text += fmt.Sprintf("; %d older ones dropped", t.dropped)
+	}
+	return nil
+}
+
+func doNet(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	reqs, gone := append([]*netReq{}, t.net...), t.netGone
+	t.mu.Unlock()
+	if len(o.Pos) == 1 {
+		n, err := strconv.Atoi(o.Pos[0])
+		if n -= gone; err != nil || n < 1 || n > len(reqs) {
+			return api.Failf(api.ExitUsage, "there is no request %s; `handwheel net` lists %d to %d", o.Pos[0], gone+1, gone+len(reqs))
+		}
+		q := reqs[n-1]
+		t.mu.Lock()
+		r.Text = strings.TrimSpace(fmt.Sprintf("%q %s %s", q.method, api.FirstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status)), sealed(q.tls, q.kex)))
+		t.mu.Unlock()
+		var b struct {
+			Body          string
+			Base64Encoded bool
+		}
+		for _, sid := range t.sessions() {
+			if err = t.b.Call(ctx, sid, "Network.getResponseBody", map[string]any{"requestId": reqs[n-1].id}, &b); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			r.Text += "; the browser kept no body"
+			return nil
+		}
+		if b.Base64Encoded {
+			r.Text += fmt.Sprintf(", a binary body of about %d bytes", len(b.Body)*3/4)
+			return nil
+		}
+		r.Page = b.Body
+		return nil
+	}
+	var out []string
+	s.mu.Lock()
+	blocked := maps.Clone(s.seen)
+	s.mu.Unlock()
+	t.mu.Lock()
+	for i, q := range reqs {
+		bad := (q.err != "" && !q.saved) || q.status >= 400
+		if o.Has("failed") && !bad {
+			continue
+		}
+		state := api.FirstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status))
+		if why := blocked[hostOf(q.url)]; why != "" && q.err != "" {
+			state = "blocked (" + why + ")"
+		} else if q.saved {
+			state = "downloaded"
+		} else if q.status == 0 && q.err == "" {
+			state = "pending"
+		}
+		ms := ""
+		if q.end > q.start {
+			ms = fmt.Sprintf(" %.0fms", (q.end-q.start)*1000)
+		}
+		out = append(out, fmt.Sprintf("%d %s %s %s %s%s", gone+i+1, q.method, state, strings.ToLower(q.kind), api.Clip(q.url, 200), ms))
+	}
+	t.mu.Unlock()
+	r.Page, r.Text = strings.Join(out, "\n"), fmt.Sprintf("%d requests", len(out))
+	if gone > 0 {
+		r.Text += fmt.Sprintf("; %d older ones dropped", gone)
+	}
+	return nil
+}
+
+// sealed says how a response was protected on its way, and whether traffic
+// recorded today stays secret from a quantum computer built later.
+func sealed(tls, kex string) string {
+	if tls == "" {
+		return "not encrypted, or from a cache"
+	}
+	if strings.Contains(kex, "MLKEM") {
+		return tls + " " + kex + ", quantum safe key exchange"
+	}
+	return tls + " " + kex + ", key exchange not quantum safe: the server or the browser offers none"
+}
+
+func doTabs(_ context.Context, s *session, _ api.Options, _ *api.Call, r *api.Reply) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for i, t := range s.tabs {
+		t.mu.Lock()
+		mark := " "
+		if t == s.active {
+			mark = "*"
+		}
+		out = append(out, fmt.Sprintf("%s%d %s %q", mark, i+1, api.Clip(t.url, 200), api.Clip(t.title, 100)))
+		t.mu.Unlock()
+	}
+	r.Page = strings.Join(out, "\n")
+	return nil
+}
+
+func doTab(_ context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := strconv.Atoi(o.Pos[0])
+	if err != nil || n < 1 || n > len(s.tabs) {
+		return api.Failf(api.ExitUsage, "there is no tab %s; this session has %d", o.Pos[0], len(s.tabs))
+	}
+	s.active = s.tabs[n-1]
+	return nil
+}
+
+func doClose(_ context.Context, s *session, _ api.Options, _ *api.Call, _ *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	s.closeTab(t)
+	return nil
+}
+
+func (s *session) closeTab(t *tab) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	t.b.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.id}, nil) //nolint:errcheck // a crashed tab is dropped below either way
+	s.dropTab(t)
+}

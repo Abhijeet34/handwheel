@@ -1,24 +1,31 @@
 # handwheel
 
-One Go binary that is three things: a thin client (`main.go`), a host that owns the browsers (`host.go`), and the console the host serves (`ui/`).
+One Go binary that is three things: a thin client (`internal/cli`), a host that owns the browsers (`internal/host`), and the console the host serves (`ui/`).
 The client may run in a sandbox; the host must not.
 `docs/explanation/design.md` holds the purpose, goals and principles; `docs/explanation/threat-model.md` says what must hold against whom.
 
-- `verbs.go`: the command table, and every command.
-- `session.go`: one agent's browser context, its tabs, and who is driving.
-- `snap.go`: the page as text, refs, and finding a target.
-- `act.go`: clicking, filling, emulating, screenshots.
-- `proxy.go`: which hosts a session may reach.
-- `debug.go`: mocks, cookies, timings and the audit. `signin.go`: the sign-ins a person keeps.
-- `browser.go`, `tab.go`, `cdp.go`: the process, the page, the wire.
+- `cmd/handwheel`: the entry point, which joins the client and the host and holds nothing else.
+- `internal/api`: what both sides agree on: the command table, calls and replies, exit codes, the state folder.
+- `internal/cli`: help, printing, reading and writing the agent's files, reaching the host. It may not import the host.
+- `internal/egress`: which hosts a session may reach, and the proxy that holds it to them.
+- `internal/cdp`: the wire to the browser. `internal/signin`: the sealed store of kept sign-ins. `internal/service`: the launchd install.
+- `internal/host`: everything that drives a browser or serves the console.
+  - `host.go`, `limits.go`, `server.go`, `live.go`, `person.go`: the process, the lists it keeps, its routes, the live picture, what a person may order.
+  - `session.go`, `takeover.go`, `files.go`, `signin.go`: one agent's browser context, who is driving, its files and sign-ins.
+  - `browser.go`, `tab.go`, `page.go`: the browser process, a page's events, navigating and waiting.
+  - `commands.go`, `read.go`, `act.go`, `emulate.go`, `debug.go`: running a command, and every command.
+  - `snap.go`: the page as text, refs, and finding a target.
+
+A command is declared in `internal/api/commands.go` and done by the function `internal/host/commands.go` names for it.
+A test sits beside what it tests; `internal/host/main_test.go` holds the pages they use and the helpers.
 
 ## Build
 
 ```sh
-go build -trimpath -o handwheel .
+go build -trimpath -o handwheel ./cmd/handwheel
 ```
 
-`./dist.sh v0.1.0` builds the release archives into `dist/`.
+`scripts/dist.sh v0.1.0` builds the release archives into `dist/`.
 A pushed tag such as `v0.1.0` does the same in CI and leaves a draft release for a person to publish.
 Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system; one failure is a defect to fix, not a run to repeat.
 
@@ -28,10 +35,10 @@ Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system; 
 gofmt -l . && go vet ./... && go test ./...
 ```
 
-It takes about 60 seconds and needs Chrome, Brave, Chromium or Edge.
+It takes about 80 seconds and needs Chrome, Brave, Chromium or Edge.
 A browser cannot start inside most agent sandboxes, so run the tests outside one.
 Run `go test -race ./...` after touching anything two goroutines share.
-Run `go test -run - -bench .` before and after a change meant to make it faster.
+Run `go test -run - -bench . ./internal/host` before and after a change meant to make it faster.
 After changing what an agent reads (help, errors, `snap`), run the [evals](evals/README.md).
 
 ## Rules a change is held to

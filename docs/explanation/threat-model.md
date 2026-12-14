@@ -3,7 +3,7 @@
 handwheel gives a coding agent a real browser.
 The agent reads pages strangers wrote, and it can be talked into things, so the design assumes that sooner or later it will be.
 This page says what handwheel defends, against whom, and where it stops.
-The code it describes is `proxy.go`, `host.go`, `session.go` and `browser.go`.
+The code it describes is `internal/egress` and `internal/host`.
 
 ## What is defended
 
