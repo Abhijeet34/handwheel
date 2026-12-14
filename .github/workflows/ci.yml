@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_call: # a release runs the same checks
+  workflow_dispatch: # before a tag: one green run does not show up a test that fails now and then
+    inputs:
+      runs:
+        description: One run on each system for every number in this list
+        default: "[1,2,3,4,5,6,7,8,9,10]"
   schedule:
     - cron: "41 5 * * 1" # a new browser version can break this with no commit here
 
@@ -17,10 +22,12 @@ concurrency:
 
 jobs:
   checks:
+    name: checks (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest] # both images carry Chrome
+        run: ${{ fromJSON(inputs.runs || '[1]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

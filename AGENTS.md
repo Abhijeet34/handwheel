@@ -20,6 +20,7 @@ go build -trimpath -o handwheel .
 
 `./dist.sh v0.1.0` builds the release archives into `dist/`.
 A pushed tag such as `v0.1.0` does the same in CI and leaves a draft release for a person to publish.
+Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system; one failure is a defect to fix, not a run to repeat.
 
 ## Test
 
