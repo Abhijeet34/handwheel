@@ -58,6 +58,9 @@ func startBrowser(ctx context.Context, headed bool) (*browser, error) {
 	if err != nil {
 		return nil, err
 	}
+	if headed && runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return nil, errors.New("the host has no display to open a window on; leave out --headed, or start the host from a desktop session or under xvfb-run")
+	}
 	dir, err := os.MkdirTemp(runDir(), "profile-")
 	if err != nil {
 		return nil, err

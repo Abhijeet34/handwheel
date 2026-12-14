@@ -269,12 +269,16 @@ func (s *session) do(parent context.Context, c *call) (r reply) {
 	if t != nil && r.Code != exitCrashed && !human {
 		c, done := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		var title string
-		if t.eval(c, "document.title", &title) == nil {
+		known := t.eval(c, "document.title", &title) == nil
+		done()
+		if !known { // the page is busy, but the browser has heard its title
+			title, known = t.titleOutside()
+		}
+		if known {
 			t.mu.Lock()
 			t.title = title
 			t.mu.Unlock()
 		}
-		done()
 	}
 	for _, x := range []*tab{before, t} {
 		if human { // where the person is, and what the page says to them, is theirs

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -195,6 +196,7 @@ var fixtures = map[string]string{
 	"/coveredframe": `<title>CF</title><iframe src="{{OTHER}}/inner" width=400 height=200></iframe><div id=cover style="position:fixed;inset:0"></div>`,
 	"/samecover": `<title>SC</title><body style="margin:0"><iframe src="/inner" width=400 height=200 style="margin:150px 0 0 90px;border:0"></iframe>
 		<div style="height:3000px"></div><iframe src="/inner?low" width=400 height=200></iframe><div id=cover style="position:absolute;left:0;top:0;width:600px;height:500px;background:#0a0" onclick="document.title='cover'"></div>`,
+	"/busy":   `<title>Busy</title><input id=k onkeydown="document.title=event.key; setTimeout(() => { for (const t = Date.now(); Date.now() - t < 1200;); }, 5)">`,
 	"/blue":   `<body style="margin:0;background:#fff"><button style="display:block;margin:30px;width:120px;height:50px;border:0;background:#00f">Blue</button>`,
 	"/bluein": `<title>BI</title><body style="margin:0;background:#fff"><div style="height:1200px"></div><iframe src="/blue" width=300 height=200 style="border:0;margin-left:200px"></iframe>`,
 	"/app":    `<title>App</title><style>html,body{margin:0;height:100%}main{height:100%;overflow:auto}</style><aside style="position:fixed;right:0;width:90px;height:80px;overflow:auto"><div style="height:900px">side</div></aside><main><div style="height:5000px">tall</div><p>end of it</p></main>`,
@@ -965,6 +967,25 @@ func TestMovingBetweenHeadlessAndHeadedKeepsTheSignIn(t *testing.T) {
 	s.has("headed, agent", "status")
 	s.ok("open", site+"/second", "--headless")
 	s.has("signed=in", "eval", "document.cookie")
+}
+
+// A page that is busy right after an action has changed all the same, and "ok" with
+// nothing after it would say that it has not.
+func TestABusyPagesNewTitleIsTold(t *testing.T) {
+	s := open(t, "/busy")
+	s.ok("click", "#k")
+	s.has(`"Escape"`, "press", "Escape")
+}
+
+func TestAWindowNeedsADisplay(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux can be without one")
+	}
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if _, err := startBrowser(context.Background(), true); err == nil || !strings.Contains(err.Error(), "no display") {
+		t.Fatal(err)
+	}
 }
 
 func TestBadCommands(t *testing.T) {

@@ -370,6 +370,18 @@ func (t *tab) refreshTitle() {
 	}
 }
 
+// titleOutside is the title as the browser knows it, which a busy page cannot hold up.
+func (t *tab) titleOutside() (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	var r struct{ TargetInfo targetInfo }
+	if t.b.call(ctx, "", "Target.getTargetInfo", map[string]any{"targetId": t.id}, &r) != nil {
+		return "", false
+	}
+	// A page without a title gets its address for one, which is not what it says of itself.
+	return r.TargetInfo.Title, r.TargetInfo.Title != "" && !strings.HasSuffix(r.TargetInfo.URL, r.TargetInfo.Title)
+}
+
 // fail is an outcome the agent must act on, with its exit code.
 type fail struct {
 	many bool // a target matched more than one element
