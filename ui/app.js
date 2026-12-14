@@ -325,7 +325,7 @@ function drawBlocked(s) {
     b.setAttribute("aria-label", `Allow ${h.id}`);
     b.addEventListener("click", async () => {
       b.disabled = true;
-      const ok = await send({ session: picked, do: "allow", host: h.id });
+      const ok = await send({ session: picked, do: "allow", host: h.id, why: h.reason });
       b.disabled = false;
       if (!ok) return;
       say(`Allowed ${h.id}`);
@@ -409,7 +409,7 @@ function addLine(l) {
     // network is another matter than a name left off the list.
     const why = l.text.startsWith(l.host + ": ") ? l.text.slice(l.host.length + 2) : l.text;
     hosts.delete(l.host); // newest last, so the cut below drops the oldest
-    hosts.set(l.host, { id: l.host, why: why.charAt(0).toUpperCase() + why.slice(1), t: l.t });
+    hosts.set(l.host, { id: l.host, reason: why, why: why.charAt(0).toUpperCase() + why.slice(1), t: l.t });
     if (hosts.size > KEEP) hosts.delete(hosts.keys().next().value);
   }
   if (l.kind === "blocked" && heard && l.t > opened) {

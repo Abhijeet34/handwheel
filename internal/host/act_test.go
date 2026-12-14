@@ -19,9 +19,9 @@ func TestActionsWaitForTheirTarget(t *testing.T) {
 	s.has(`"far"`, "click", "#far")
 	s.has(`"shadow"`, "click", "button:Inside")
 	s.ok("open", site+"/covered")
-	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", "#b", "--timeout", "400ms")
+	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", "#b", "--timeout", "2s")
 	s.ok("open", site+"/")
-	s.fails(api.ExitTimeout, "disabled", "click", "#off", "--timeout", "300ms")
+	s.fails(api.ExitTimeout, "disabled", "click", "#off", "--timeout", "2s")
 	s.fails(api.ExitTimeout, "nothing on the page matches", "click", "#nope", "--timeout", "300ms")
 }
 

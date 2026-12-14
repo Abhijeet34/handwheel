@@ -44,7 +44,7 @@ After changing what an agent reads (help, errors, `snap`), run the [evals](evals
 ## Rules a change is held to
 
 - Standard library only, so there is nothing to audit but this repository.
-- Text a page wrote is printed only between the page marks or inside quotes. An agent reads the rest as the tool's own words.
+- Text a page wrote is printed only between the page marks or inside quotes. An agent reads the rest as the tool's own words. The address on the `ok` line is the exception: it cannot hold a space.
 - Nothing the agent can run widens its own network limit. Only a person does, in the console.
 - The client reads and writes the agent's files, never the host: the host has more rights than the agent that calls it.
 - A ref is never reused and an ambiguous target is refused, so a stale command cannot act on the wrong thing.

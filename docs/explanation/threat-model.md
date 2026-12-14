@@ -34,6 +34,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | A page hides instructions in characters nobody sees | Unicode tags, the extra variation selectors and marks that turn the direction of text are left out of every reply. The joiners that real scripts and emoji need stay |
 | The agent uses handwheel to read a file its sandbox denies | `file:` pages are refused, and uploads and saves are read and written by the client, with the agent's own rights |
 | A website calls the host | Every request needs a secret token or cookie, a known `Host`, and for the console a header a form cannot send |
+| Another program takes the host's port and waits for an agent's commands | The client sends nothing until the host has proved, by answering a challenge, that it holds the same token |
 | The agent opens the console as if it were you | The host opens it itself, with a key that works once and is never printed; a key that arrives twice signs every console out |
 | The agent sees what you type or where you are | While you drive its commands are refused, a command caught halfway returns nothing from the page, and addresses, titles, notes and the time of each key are kept from it. What the pages logged and loaded meanwhile is not handed over afterwards |
 | The agent leaves a script behind to listen | If it ran any in the session, taking the wheel closes every tab, removes background workers, and opens the pages again in new tabs before your first key reaches one |
@@ -42,6 +43,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | Someone reads a kept sign-in from the disk | It is sealed with AES-256, and the key is in the macOS login keychain, which an agent's sandbox keeps closed |
 | An agent keeps a sign-in without you | Only the console can keep one, and only while you drive |
 | An agent's made-up answer (`mock`) outlives its tab | It can answer only what a page fetches, never a document or a script, and it counts as a script the agent ran |
+| A page swaps the host you are about to allow | Allow carries the reason you were shown, and is refused if it has changed |
 | The agent stops the host under you | `stop` is refused while a person drives |
 | A page or agent fills memory or disk | Uploads are read one at a time, a session holds at most 1 GB of files, and notes, logs and blocked hosts are capped |
 
@@ -59,6 +61,8 @@ The risk today is a recording: traffic captured now and decrypted years later.
 - **A per-session limit belongs to its name.** An agent that picks another `--session` name starts without it; only `HANDWHEEL_ALLOW` covers them all.
 - **After you hand back, the agent holds what you signed in to** until the session ends. That is the purpose of signing in, and the risk of it.
 - **A kept sign-in serves every agent on this machine** for 30 days, so keep one only for an account you would hand to any of them. The console lists them and forgets them. If the agent changed what a site stored before you signed in, that is kept too.
+- **A password you type and leave in its field** can be read by the agent after you hand back, as it must be able to submit what you typed. Submit the form before you hand back.
+- **Any program on this machine can use a session's proxy** while the session is open, and reach what the session may reach. Chromium takes a proxy's password only by having every request stopped and asked about.
 - **With `--headed`, pages share your clipboard:** a Copy button in one replaces what you had copied. Without a window the browser has a clipboard of its own.
 - **A program running as you, outside a sandbox,** can read the host's token from `~/.handwheel` and ask the keychain for the sign-in key, as it can read your browser's own files.
   If `handwheel install` was not run, or such a program undoes it, the next host also takes its settings from that program: `HANDWHEEL_ALLOW`, and `HANDWHEEL_OPEN`, which is given the console's key.

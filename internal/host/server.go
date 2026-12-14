@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -131,6 +132,9 @@ func (h *host) summon() error {
 
 func (h *host) routes() *http.ServeMux {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /v1/hello", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, api.Proof(h.token, r.URL.Query().Get("challenge")))
+	})
 	m.HandleFunc("POST /v1/run", h.agent(h.serveRun))
 	m.HandleFunc("GET /v1/status", h.agent(h.serveStatus))
 	m.HandleFunc("POST /v1/console", h.agent(func(w http.ResponseWriter, r *http.Request) {
@@ -211,6 +215,14 @@ func (h *host) serveRun(w http.ResponseWriter, r *http.Request) {
 	if large {
 		<-h.big
 		http.NewResponseController(w).SetReadDeadline(time.Time{}) //nolint:errcheck // same
+	}
+	words := 0
+	for _, a := range c.Args {
+		words += len(a)
+	}
+	if words > 8<<20 { // kept while the command waits its turn, and never counted as a file
+		answer(w, api.Reply{Code: api.ExitUsage, Text: "that command is over 8 MB; put what it carries in a file and upload it"})
+		return
 	}
 	if err != nil || len(c.Args) == 0 {
 		answer(w, api.Reply{Code: api.ExitUsage, Text: "that request could not be read; uploads are limited to 200 MB"})
@@ -415,8 +427,19 @@ func openURL(u string) error {
 		cmd = exec.Command("osascript", "-")
 		cmd.Stdin = strings.NewReader("open location \"" + u + "\"\n")
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("the console could not be opened: %v %s", err, strings.TrimSpace(string(out)))
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &out, time.Second
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("the console could not be opened: %w", err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err := <-ended:
+		if err != nil {
+			return fmt.Errorf("the console could not be opened: %v %s", err, strings.TrimSpace(out.String()))
+		}
+	case <-time.After(5 * time.Second): // xdg-open stays for as long as a browser it had to start
 	}
 	return nil
 }

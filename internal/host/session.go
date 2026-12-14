@@ -42,6 +42,7 @@ type session struct {
 	log                []logLine
 	nLog               int
 	files              []*download
+	refused            map[string]bool // downloads not taken, by their id
 	dir                string
 	seen               map[string]string // blocked hosts already logged, and why
 	dead               map[string]string // hosts the proxy could not reach, and why
@@ -184,7 +185,8 @@ func (s *session) forget(b *browser, id string) {
 
 func (s *session) onBlocked(hostport, why string) {
 	s.mu.Lock()
-	_, again := s.seen[hostport]
+	was, again := s.seen[hostport]
+	again = again && was == why // another reason is another decision for the person
 	many := len(s.seen) >= 1000 // a page can invent names without end
 	if !many {
 		s.seen[hostport] = why
@@ -279,6 +281,7 @@ func (s *session) addTab(t *tab) {
 }
 
 func (s *session) dropTab(t *tab) {
+	back := 0
 	s.mu.Lock()
 	for i, x := range s.tabs {
 		if x == t {
@@ -291,8 +294,17 @@ func (s *session) dropTab(t *tab) {
 		if n := len(s.tabs); n > 0 {
 			s.active = s.tabs[n-1]
 		}
+		for i, x := range s.tabs {
+			if x.id == t.opener { // a window that closes leads back to the page that opened it
+				s.active, back = x, i+1
+			}
+		}
 	}
+	to := s.active
 	s.mu.Unlock()
+	if back > 0 {
+		to.note("the window it opened has closed; this is tab %d again", back)
+	}
 	s.changed()
 }
 

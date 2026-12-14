@@ -35,7 +35,6 @@ type Upload struct {
 type Call struct {
 	Session string   `json:"session"`
 	Args    []string `json:"args"`
-	Stdin   string   `json:"stdin,omitempty"`
 	Files   []Upload `json:"files,omitempty"`
 }
 

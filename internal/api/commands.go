@@ -65,7 +65,7 @@ var Commands = map[string]Command{
 	"click":   {flags("double", false, "right", false, "accept", false, "answer", true), 1, 1, std, "click <target> [--double|--right] [--accept] [--answer text]"},
 	"fill":    {flags(), 2, 2, std, "fill <target> <text>"},
 	"type":    {flags(), 1, 1, std, "type <text>"},
-	"press":   {flags("accept", false), 1, 1, std, "press <key>"},
+	"press":   {flags("accept", false), 1, 1, std, "press <key> [--accept]"},
 	"drag":    {flags(), 2, 2, std, "drag <target> <target>"},
 	"hover":   {flags(), 1, 1, std, "hover <target>"},
 	"check":   {flags(), 1, 1, std, "check <target>"},

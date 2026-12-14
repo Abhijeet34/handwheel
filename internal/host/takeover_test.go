@@ -333,6 +333,8 @@ func TestThePersonAllowsAHost(t *testing.T) {
 	defer hw(b.name, "end")
 	b.ok("open", site+"/", "--allow", "localhost")
 	b.fails(api.ExitBlocked, "a person can allow it", "open", siteURL+"/")
-	p.do(map[string]any{"session": b.name, "do": "allow", "host": hp})
+	p.do(map[string]any{"session": b.name, "do": "allow", "host": hp, "why": "something else"})
+	b.fails(api.ExitBlocked, "a person can allow it", "open", siteURL+"/") // allowed for a reason that is not the one shown
+	p.do(map[string]any{"session": b.name, "do": "allow", "host": hp, "why": "not on this session's list"})
 	b.ok("open", siteURL+"/")
 }

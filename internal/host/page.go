@@ -99,6 +99,9 @@ func (t *tab) on(ctx context.Context, n node, fn string, out any, args ...any) e
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if errors.Is(err, cdp.ErrGone) {
+			return err
+		}
 		return errGone
 	}
 	defer t.b.Call(ctx, n.sid, "Runtime.releaseObject", map[string]any{"objectId": obj.Object.ObjectID}, nil) //nolint:errcheck // freed with the page otherwise
@@ -121,6 +124,8 @@ func (t *tab) on(ctx context.Context, n node, fn string, out any, args ...any) e
 // errPartial is a page that opened and is usable, but whose load has not ended.
 var errPartial = errors.New("some of the page is still loading; `handwheel wait` for what you need")
 
+var errClosed = api.Failf(api.ExitHost, "the page closed itself; `handwheel tabs` lists what is open")
+
 var errGone = errors.New("the element is no longer on the page")
 
 // answers tells a page that is slow from one that is stuck.
@@ -134,6 +139,7 @@ func (t *tab) answers() bool {
 func (t *tab) navigate(ctx context.Context, to string) error {
 	t.mu.Lock()
 	t.status, t.badCert = 0, ""
+	left := t.loader
 	t.mu.Unlock()
 	var r struct{ FrameID, LoaderID, ErrorText string }
 	if err := t.call(ctx, "Page.navigate", map[string]any{"url": to}, &r); err != nil {
@@ -165,9 +171,10 @@ func (t *tab) navigate(ctx context.Context, to string) error {
 	if r.LoaderID == "" {
 		return nil // within the same document
 	}
-	err := t.until(ctx, func() bool { return t.loaded == r.LoaderID || (t.loader == r.LoaderID && t.usable()) })
+	// The page may move on by itself before it has loaded: any page after the one left will do.
+	err := t.until(ctx, func() bool { return t.loaded == r.LoaderID || t.loader != left && t.usable() })
 	t.mu.Lock()
-	arrived, loading := t.loader == r.LoaderID, t.loading
+	arrived, loading := t.loader != left, t.loading
 	t.mu.Unlock()
 	if arrived && (err == nil && loading || errors.Is(err, context.DeadlineExceeded) && t.answers()) {
 		return errPartial
@@ -209,13 +216,15 @@ func botCheck(at string, headers map[string]string) bool {
 func (t *tab) until(ctx context.Context, ok func() bool) error {
 	for {
 		t.mu.Lock()
-		done, crashed := ok(), t.crashed
+		done, crashed, gone := ok(), t.crashed, t.gone
 		t.mu.Unlock()
 		switch {
 		case crashed:
 			return api.Failf(api.ExitCrashed, "the page crashed; `handwheel open <url>` starts it again")
 		case done:
 			return nil
+		case gone:
+			return errClosed
 		}
 		select {
 		case <-ctx.Done():
@@ -233,7 +242,7 @@ func (t *tab) finish(ctx context.Context, ok func() bool) {
 	t.mu.Lock()
 	loading := t.loading
 	t.mu.Unlock()
-	if err != nil || loading {
+	if (err != nil || loading) && !errors.Is(err, errClosed) {
 		t.note("%s", errPartial)
 	}
 }
@@ -242,6 +251,11 @@ func (t *tab) finish(ctx context.Context, ok func() bool) {
 // opened a window, that page's load is part of the action. One it has asked for is
 // given 3 seconds to start, as a slow machine may take that long to send a form.
 func (t *tab) settle(ctx context.Context, navs, opens, wants, ticks int) {
+	// One turn of the page first: what its script has put off until after itself, such as
+	// sending a form, has then begun, however slow the machine.
+	c, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	t.eval(c, "new Promise(r => setTimeout(r))", nil) //nolint:errcheck // a page that has moved on, or is busy, has no turn to give
+	cancel()
 	for i := 0; i < ticks; i++ {
 		time.Sleep(10 * time.Millisecond)
 		t.mu.Lock()

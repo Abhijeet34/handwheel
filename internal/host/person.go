@@ -4,21 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Abhijeet34/handwheel/internal/api"
 	"github.com/Abhijeet34/handwheel/internal/egress"
 	"github.com/Abhijeet34/handwheel/internal/signin"
 )
 
 type order struct {
-	Yes                                                        bool
-	Session, Do, Host, Tab, Phase, Button, Key, Code, Text, To string
-	X, Y, DX, DY                                               float64
-	Clicks, Mods, KeyCode                                      int
+	Yes                                                             bool
+	Session, Do, Host, Why, Tab, Phase, Button, Key, Code, Text, To string
+	X, Y, DX, DY                                                    float64
+	Clicks, Mods, KeyCode                                           int
 }
 
 func (h *host) serveDo(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +71,10 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		}
 		s.mu.Lock()
 		why := s.seen[o.Host]
+		if why != o.Why { // what they read is what they allow
+			s.mu.Unlock()
+			return fmt.Errorf("%s is now refused for another reason (%s); look again", o.Host, api.FirstOf(why, "none is known"))
+		}
 		delete(s.seen, o.Host)
 		s.mu.Unlock()
 		s.pol.Permit(o.Host, why == egress.ErrPrivate.Error() || why == egress.ErrSelf.Error())

@@ -278,7 +278,7 @@ func (h *host) session(name string, create bool) (*session, error) {
 		}
 		allow = both
 	}
-	s := &session{h: h, id: name, name: name, nLog: int(time.Now().UnixMilli()), pol: egress.NewPolicy(allow), op: make(chan struct{}, 1), last: time.Now(), seen: map[string]string{}, dead: map[string]string{}, watch: map[chan []byte]bool{}}
+	s := &session{h: h, id: name, name: name, nLog: int(time.Now().UnixMilli()), pol: egress.NewPolicy(allow), op: make(chan struct{}, 1), last: time.Now(), seen: map[string]string{}, refused: map[string]bool{}, dead: map[string]string{}, watch: map[chan []byte]bool{}}
 	h.sessions[name] = s
 	h.order = append(h.order, name)
 	return s, nil

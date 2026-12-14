@@ -27,12 +27,17 @@ type axNode struct {
 	BackendDOMNodeID int64
 }
 
-func (v axValue) str() string {
+func (v axValue) raw() string {
 	if v.Value == nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(fmt.Sprint(v.Value)), " ")
+	return fmt.Sprint(v.Value)
 }
+
+func (v axValue) str() string { return fields(v.raw()) }
+
+// fields is a text with each run of space as one.
+func fields(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func (n *axNode) prop(name string) string {
 	for _, p := range n.Properties {
@@ -129,13 +134,45 @@ func (s *snapper) frame(sid, frameID string, root *node, depth int) error {
 	if root != nil && start.BackendDOMNodeID != root.backend {
 		return errGone
 	}
+	// A sentence may be several pieces of text, as "3" and " items" are when a script
+	// fills in the number. It is printed as one, so it is named as one.
+	piece := map[*axNode]bool{}
+	for _, n := range r.Nodes {
+		var run []*axNode
+		for i := 0; i <= len(n.ChildIDs); i++ {
+			if i < len(n.ChildIDs) {
+				if c := byID[n.ChildIDs[i]]; c != nil && !c.Ignored && c.Role.str() == "StaticText" {
+					run = append(run, c)
+					continue
+				}
+			}
+			if len(run) > 1 {
+				s.found = append(s.found, found{node{sid, run[0].BackendDOMNodeID}, "text", joined(run)})
+				for _, c := range run {
+					piece[c] = true
+				}
+			}
+			run = nil
+		}
+	}
 	for _, n := range r.Nodes { // what has no ref can still be named as a target
+		if piece[n] {
+			continue
+		}
 		if as := named[n.Role.str()]; as != "" && !n.Ignored && n.BackendDOMNodeID != 0 {
 			s.found = append(s.found, found{node{sid, n.BackendDOMNodeID}, as, n.Name.str()})
 		}
 	}
 	s.walk(sid, byID, start, depth, "")
 	return nil
+}
+
+func joined(run []*axNode) string {
+	var b strings.Builder
+	for _, n := range run {
+		b.WriteString(n.Name.raw())
+	}
+	return fields(b.String())
 }
 
 // line is one printed line. said is the name of the control it shows, if any.
@@ -199,13 +236,13 @@ func (s *snapper) text() string {
 func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int, said string) {
 	role, name := n.Role.str(), n.Name.str()
 	kids := func(d int, said string) {
-		var text []string
+		var run []*axNode
 		flush := func() {
-			if len(text) > 0 && !s.only {
-				s.line(d, strings.Join(text, " "))
+			if text := joined(run); text != "" && !s.only && !strings.Contains(said, text) {
+				s.line(d, text)
 				s.lines[len(s.lines)-1].plain = true
 			}
-			text = nil
+			run = nil
 		}
 		for _, id := range n.ChildIDs {
 			c := byID[id]
@@ -213,9 +250,7 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 				continue
 			}
 			if !c.Ignored && c.Role.str() == "StaticText" {
-				if v := c.Name.str(); v != "" && !strings.Contains(said, v) {
-					text = append(text, v)
-				}
+				run = append(run, c)
 				continue
 			}
 			flush()
@@ -362,12 +397,20 @@ func (s *snapper) child(sid string, n *axNode, depth, at int) {
 
 // around is the element that holds a piece of text.
 func (t *tab) around(ctx context.Context, n node) (node, error) {
+	return t.via(ctx, n, "function () { return this.parentElement || this.getRootNode().host }")
+}
+
+// via is the element a function of this one returns.
+func (t *tab) via(ctx context.Context, n node, fn string) (node, error) {
 	var obj struct{ Object remote }
 	var up evalReply
 	var d struct{ Node struct{ BackendNodeID int64 } }
 	if t.b.Call(ctx, n.sid, "DOM.resolveNode", map[string]any{"backendNodeId": n.backend, "objectGroup": "hw"}, &obj) != nil ||
-		t.b.Call(ctx, n.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": "function () { return this.parentElement || this.getRootNode().host }", "objectId": obj.Object.ObjectID, "objectGroup": "hw"}, &up) != nil ||
+		t.b.Call(ctx, n.sid, "Runtime.callFunctionOn", map[string]any{"functionDeclaration": fn, "objectId": obj.Object.ObjectID, "objectGroup": "hw"}, &up) != nil ||
 		t.b.Call(ctx, n.sid, "DOM.describeNode", map[string]any{"objectId": up.Result.ObjectID}, &d) != nil {
+		if ctx.Err() != nil {
+			return node{}, ctx.Err()
+		}
 		return node{}, errGone
 	}
 	return node{n.sid, d.Node.BackendNodeID}, nil
@@ -422,11 +465,19 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 		if len(exact) == 0 {
 			exact = part
 		}
+		named := m[1] == "text" && len(exact) == 0
+		if named { // words that are a control's own name are printed as that and not as text
+			for _, f := range all {
+				if f.role != "text" && actable[f.role] && strings.Contains(strings.ToLower(f.name), strings.ToLower(m[2])) && !slices.ContainsFunc(exact, func(o found) bool { return o.n == f.n }) {
+					exact = append(exact, f)
+				}
+			}
+		}
 		switch len(exact) {
 		case 0:
 			return node{}, errNone
 		case 1:
-			if m[1] == "text" {
+			if m[1] == "text" && !named {
 				return t.around(ctx, exact[0].n)
 			}
 			return exact[0].n, nil

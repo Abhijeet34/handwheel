@@ -124,6 +124,12 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	}
 	s.busy, s.last = true, time.Now()
 	before := s.active
+	var late []string // what pages did since the last command: told, but not this one's outcome
+	if before != nil {
+		before.mu.Lock()
+		late, before.notes = before.notes, nil
+		before.mu.Unlock()
+	}
 	s.mu.Unlock()
 	s.changed()
 	err = runs[c.Args[0]](ctx, s, o, c, &r)
@@ -164,8 +170,12 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 			t.mu.Unlock()
 		}
 	}
+	// Asked again, and held: reading the title took a moment, and where a person is, and
+	// what the page says to them, is theirs from the moment they take over.
+	s.mu.Lock()
+	human = s.human
 	for _, x := range []*tab{before, t} {
-		if human { // where the person is, and what the page says to them, is theirs
+		if human {
 			break
 		}
 		if x == nil || (x == t && x == before && r.URL != "") {
@@ -177,11 +187,15 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 		r.URL, r.Title = x.url, x.title
 		x.mu.Unlock()
 	}
+	s.mu.Unlock()
 	for _, n := range r.Notes {
 		// Not done: the page asked first. An agent that reads "ok" would believe it was.
 		if r.Code == 0 && !reads[c.Args[0]] && strings.Contains(n, " dialog dismissed: ") {
 			r.Code, r.Text = api.ExitBug, "the page asked a question and was told no, so it has not been agreed to; --accept agrees"
 		}
+	}
+	if !human {
+		r.Notes = append(late, r.Notes...)
 	}
 	if want, ok := o.Flag["find"]; ok && r.Code == 0 {
 		var hits []string

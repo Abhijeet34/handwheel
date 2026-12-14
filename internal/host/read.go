@@ -99,7 +99,7 @@ const deepText = `function deep(e) {
     if (!h.shadowRoot || !h.checkVisibility()) continue
     for (const c of h.shadowRoot.children) if (!['style', 'script', 'link', 'template'].includes(c.localName)) out.push(deep(c))
   }
-  return out.map((t) => t.trim()).filter(Boolean).join('\\n')
+  return out.map((t) => t.trim()).filter(Boolean).join('\n')
 }`
 
 func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
@@ -190,10 +190,12 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 	switch {
 	case o.Has("idle"):
 		what = "the network to go quiet"
+		began := time.Now()
 		ok = func() (bool, error) {
 			t.mu.Lock()
 			defer t.mu.Unlock()
-			return !t.loading && len(t.inflight) == 0 && time.Since(t.quiet) > 500*time.Millisecond, nil
+			// Counted from the question, too: what the last action sets off may not have begun.
+			return !t.loading && len(t.inflight) == 0 && time.Since(t.quiet) > 500*time.Millisecond && time.Since(began) > 500*time.Millisecond, nil
 		}
 	case o.Has("url"):
 		what = "the address to contain " + o.Flag["url"]
@@ -229,7 +231,8 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 					err = t.eval(ctx, "[...document.querySelectorAll("+string(q)+")].some((e) => e.checkVisibility({visibilityProperty: true}))", &vis)
 				}
 			}
-			if errors.Is(err, errNone) || errors.Is(err, errGone) || (err != nil && refForm.MatchString(o.Pos[0])) {
+			// A page that does not answer has not lost the element.
+			if errors.Is(err, errNone) || errors.Is(err, errGone) || ctx.Err() == nil && errors.As(err, new(*api.Fail)) && refForm.MatchString(o.Pos[0]) {
 				return o.Has("gone"), nil
 			}
 			return vis != o.Has("gone"), err

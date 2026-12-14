@@ -38,6 +38,7 @@ type tab struct {
 	wants    int       // main-frame navigations asked for, which start a little later
 	opens    int       // windows this page opened, for the same reason
 	loader   string    // the current main document's loader
+	coming   string    // the loader of a navigation under way
 	loaded   string    // the last loader whose load event fired
 	frame    string    // main frame id
 	status   int
@@ -88,7 +89,7 @@ func (t *tab) prepare(ctx context.Context, sid string) {
 		m string
 		p any
 	}{
-		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil},
+		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Network.enable", nil}, {"Log.enable", nil},
 		{"Page.setLifecycleEventsEnabled", map[string]any{"enabled": true}},
 		// The same for everyone: not this machine's dark mode, and not its whereabouts.
 		{"Emulation.setEmulatedMedia", media("", "")}, {"Emulation.setGeolocationOverride", nil},
@@ -164,6 +165,8 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			Headers         map[string]string
 			SecurityDetails struct{ Protocol, KeyExchange, KeyExchangeGroup string }
 		}
+		RedirectResponse       *struct{ Status int }
+		Entry                  struct{ Level, Text, URL string }
 		Message, DefaultPrompt string
 		Args                   []struct {
 			Type, Description string
@@ -185,7 +188,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 	case "Page.frameStartedNavigating":
 		if p.FrameID == t.frame && sid == t.sid && p.NavigationType != "sameDocument" {
 			t.navs++
-			t.loading, t.dom = true, time.Time{}
+			t.loading, t.dom, t.coming = true, time.Time{}, p.LoaderID
 		}
 	case "Page.frameNavigated":
 		if p.Frame.ParentID != "" || sid != t.sid {
@@ -218,16 +221,19 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			go t.s.changed()
 		}
 	case "Page.lifecycleEvent":
-		if p.FrameID == t.frame && p.Name == "load" {
+		if p.FrameID != t.frame || t.coming != "" && p.LoaderID != t.coming {
+			return // the page being left may finish while the next is on its way
+		}
+		if p.Name == "load" {
 			t.loaded, t.loading = p.LoaderID, false
 			go t.refreshTitle()
 		}
-		if p.FrameID == t.frame && p.Name == "DOMContentLoaded" {
+		if p.Name == "DOMContentLoaded" {
 			t.dom = time.Now()
 		}
 	case "Page.frameStoppedLoading":
 		if p.FrameID == t.frame {
-			t.loading = false
+			t.loading, t.coming = false, ""
 		}
 	case "Inspector.targetCrashed":
 		if sid == t.sid {
@@ -259,6 +265,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			}
 		}
 		t.log(p.Type + ": " + api.Clip(strings.Join(parts, " "), 2000))
+	case "Log.entryAdded": // what the browser itself says: a request CORS refused, a policy broken
+		if p.Entry.Level == "error" || p.Entry.Level == "warning" {
+			t.log(p.Entry.Level + ": " + api.Clip(strings.TrimSpace(p.Entry.Text+" "+netURL(p.Entry.URL)), 2000))
+		}
 	case "Runtime.exceptionThrown":
 		t.log("exception: " + api.Clip(api.FirstOf(p.ExceptionDetails.Exception.Description, p.ExceptionDetails.Text), 2000))
 	case "Network.requestWillBeSent":
@@ -266,7 +276,10 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			return
 		}
 		t.inflight[p.RequestID] = true
-		t.net = append(t.net, &netReq{id: p.RequestID, method: p.Request.Method, url: bare(p.Request.URL), kind: p.Type, start: p.Timestamp})
+		if r := t.request(p.RequestID); r != nil && p.RedirectResponse != nil { // it goes on under the same number
+			r.status, r.end = p.RedirectResponse.Status, p.Timestamp
+		}
+		t.net = append(t.net, &netReq{id: p.RequestID, method: p.Request.Method, url: netURL(p.Request.URL), kind: p.Type, start: p.Timestamp})
 		if len(t.net) > keep {
 			t.netGone += len(t.net) - keep
 			t.net = t.net[len(t.net)-keep:]
@@ -340,6 +353,9 @@ func (t *tab) waiting() string {
 	}
 	return fmt.Sprintf(": %d still open, such as %s; wait for --text or a target instead", len(t.inflight), strings.Join(out, ", "))
 }
+
+// netURL is an address as the list of requests keeps it. A page can make one of megabytes.
+func netURL(raw string) string { return api.Clip(bare(raw), 2000) }
 
 func (t *tab) request(id string) *netReq {
 	for i := len(t.net) - 1; i >= 0; i-- {

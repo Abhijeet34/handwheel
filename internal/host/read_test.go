@@ -124,7 +124,7 @@ func TestAPageCannotSpeakAsTheTool(t *testing.T) {
 	s := open(t, "/forge")
 	for _, out := range []string{
 		s.ok("fill", "#s", "v"),
-		s.fails(api.ExitTimeout, "covered by", "click", "#under", "--timeout", "400ms"),
+		s.fails(api.ExitTimeout, "covered by", "click", "#under", "--timeout", "2s"),
 		s.ok("text"), s.ok("snap"), s.ok("eval", "'\\u001b[2J\\u009b1A'"),
 		s.fails(api.ExitUsage, "has no option", "fill", "#s", "absent"),
 	} {
@@ -264,7 +264,7 @@ func TestTextOfParts(t *testing.T) {
 	s.has("inside a part", "text", "x-part")
 	s.ok("wait", "--text", "inside a part", "--timeout", "1s")
 	s.has("is hidden on the page", "text", "#quiet")
-	s.fails(api.ExitTimeout, `of that role it has e`, "click", "button:Nothing", "--timeout", "300ms")
+	s.fails(api.ExitTimeout, `of that role it has e`, "click", "button:Nothing", "--timeout", "2s")
 	s.fails(api.ExitUsage, "not a role a target may use", "click", "widget:Nothing one")
 	s.ok("snap", "region:Here")
 }

@@ -15,6 +15,9 @@ import (
 // diskQuota is what one session may keep on disk, downloads and uploads together.
 const diskQuota = 1 << 30
 
+// maxFiles is how many downloads one session may number.
+const maxFiles = 500
+
 type download struct {
 	guid, name, state string
 	size              int64
@@ -37,12 +40,23 @@ func (s *session) download(method string, raw json.RawMessage) {
 			_, child := t.frames[p.FrameID]
 			mine = mine || t.frame == p.FrameID || child || t.subs[p.FrameID]
 			for _, q := range t.net {
-				q.saved = q.saved || q.url == p.URL // the page gave it up to the download, which is no failure
+				q.saved = q.saved || q.url == netURL(p.URL) // the page gave it up to the download, which is no failure
 			}
 			t.mu.Unlock()
 		}
-		if mine {
+		if !mine || len(s.files) >= maxFiles { // one no page of this session owns up to would be counted nowhere
+			if b, id := s.b, s.ctxID; b != nil {
+				go b.Call(context.Background(), "", "Browser.cancelDownload", map[string]any{"guid": p.GUID, "browserContextId": id}, nil) //nolint:errcheck // it may have just ended
+			}
+			s.refused[p.GUID] = true
+		} else {
 			s.files = append(s.files, &download{guid: p.GUID, name: filepath.Base(p.SuggestedFilename), state: "inProgress"})
+		}
+		return
+	}
+	if s.refused[p.GUID] {
+		if p.State == "completed" { // it was quicker than the refusal
+			os.Remove(filepath.Join(s.dir, p.GUID)) //nolint:errcheck // the folder goes with the session
 		}
 		return
 	}
@@ -60,14 +74,25 @@ func (s *session) download(method string, raw json.RawMessage) {
 	for i, d := range s.files {
 		if d.guid == p.GUID && d.state != p.State && p.State != "inProgress" {
 			d.state = p.State
-			if p.State == "canceled" {
-				d.size = 0
+			if d.state == "completed" && s.sent+all > diskQuota { // a small one can end before it is stopped
+				os.Remove(filepath.Join(s.dir, d.guid)) //nolint:errcheck // the folder goes with the session
+				d.state = "canceled"
+			}
+			next := fmt.Sprintf("`handwheel save %d <path>` keeps it", i+1)
+			if d.state == "canceled" {
+				d.size, next = 0, "there is nothing to save"
 			}
 			if s.active != nil {
-				s.active.note("download %d %s: %q; `handwheel save %d <path>` keeps it", i+1, d.state, d.name, i+1)
+				s.active.note("download %d %s: %q; %s", i+1, d.state, d.name, next)
 			}
 		}
 	}
+}
+
+func (s *session) coming(n int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return n > 0 && n <= len(s.files) && s.files[n-1].state == "inProgress"
 }
 
 // saved reads a finished download for the client, which writes it with its own
@@ -116,14 +141,15 @@ func (s *session) arrived(ctx context.Context, before int, likely bool) {
 }
 
 func doUpload(ctx context.Context, s *session, o api.Options, c *api.Call, r *api.Reply) error {
-	t, err := s.page()
-	if err != nil {
-		return err
-	}
 	if len(c.Files) == 0 {
 		return api.Failf(api.ExitUsage, "usage: handwheel %s", api.Commands["upload"].Use)
 	}
-	n, err := t.one(ctx, o.Pos[0])
+	return act(ctx, s, o, func(t *tab) error { return t.attach(ctx, o.Pos[0], c.Files, r) })
+}
+
+func (t *tab) attach(ctx context.Context, target string, files []api.Upload, r *api.Reply) error {
+	s := t.s
+	n, err := t.one(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -131,7 +157,7 @@ func doUpload(ctx context.Context, s *session, o api.Options, c *api.Call, r *ap
 	// a sandboxed agent, send a file only this host can read.
 	var paths []string
 	size := int64(0)
-	for _, u := range c.Files {
+	for _, u := range files {
 		size += int64(len(u.Data))
 	}
 	s.mu.Lock()
@@ -140,7 +166,7 @@ func doUpload(ctx context.Context, s *session, o api.Options, c *api.Call, r *ap
 	}
 	full := s.sent+size > diskQuota
 	if !full {
-		for _, u := range c.Files {
+		for _, u := range files {
 			s.sent += int64(len(u.Data))
 		}
 	}
@@ -148,7 +174,7 @@ func doUpload(ctx context.Context, s *session, o api.Options, c *api.Call, r *ap
 	if full {
 		return api.Failf(api.ExitUsage, "this session already holds %d MB of files, the most it may; `handwheel end` clears them", diskQuota>>20)
 	}
-	for _, u := range c.Files {
+	for _, u := range files {
 		dir, err := os.MkdirTemp(s.dir, "up-") // one each: two files may share a name
 		if err != nil {
 			return err
@@ -163,16 +189,23 @@ func doUpload(ctx context.Context, s *session, o api.Options, c *api.Call, r *ap
 		if ctx.Err() != nil {
 			return err
 		}
-		return api.Failf(api.ExitUsage, "%s is not a file field", o.Pos[0])
+		return api.Failf(api.ExitUsage, "%s is not a file field", target)
 	}
 	r.Text = fmt.Sprintf("%d attached", len(paths))
 	return nil
 }
 
-func doSave(_ context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) (err error) {
+func doSave(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) (err error) {
 	n, err := strconv.Atoi(o.Pos[0])
 	if err != nil {
 		return api.Failf(api.ExitUsage, "save takes a download's number, from 1; click what starts the download first, then `handwheel save 1 <file>`")
+	}
+	for s.coming(n) {
+		select {
+		case <-ctx.Done():
+			return api.Failf(api.ExitTimeout, "download %d is still arriving; run it again", n)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	r.File, err = s.saved(n)
 	return err

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -18,6 +21,15 @@ func Secret() string {
 	b := make([]byte, 32)
 	rand.Read(b) //nolint:errcheck // crypto/rand.Read never fails since Go 1.24
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Proof answers a challenge with the token, without telling it: the client asks the host
+// for one before it sends a file or a password, because any local program can take the
+// port while no host is running.
+func Proof(token, challenge string) string {
+	m := hmac.New(sha256.New, []byte(token))
+	m.Write([]byte("handwheel host " + challenge)) //nolint:errcheck // a hash does not fail
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // StateDir is where this user's token, limits and sign-ins are.

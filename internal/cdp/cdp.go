@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 // Conn is one browser connection: NUL-separated JSON over the browser's private
@@ -55,7 +56,11 @@ func (c *Conn) read(r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
 	// Events run in order on their own goroutine: a handler that sends a command
 	// would otherwise wait for a reply only this loop can deliver.
-	events := newQueue(func(m message) { c.onEvent(m.Session, m.Method, m.Params) })
+	var behind atomic.Int64 // bytes of events not yet handled
+	events := newQueue(func(m message) {
+		c.onEvent(m.Session, m.Method, m.Params)
+		behind.Add(-int64(len(m.Params)))
+	})
 	for {
 		raw, err := br.ReadBytes(0)
 		if err != nil {
@@ -66,6 +71,11 @@ func (c *Conn) read(r io.Reader) {
 			continue
 		}
 		if m.Method != "" {
+			// A page can write to its console faster than anyone can read it.
+			if m.Method == "Runtime.consoleAPICalled" && behind.Load() > 64<<20 {
+				continue
+			}
+			behind.Add(int64(len(m.Params)))
 			events.put(m)
 			continue
 		}

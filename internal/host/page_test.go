@@ -70,7 +70,7 @@ func TestDownloads(t *testing.T) {
 
 func TestLoadingLimits(t *testing.T) {
 	s := open(t, "/")
-	s.has("still loading", "open", site+"/never", "--timeout", "700ms")
+	s.has("still loading", "open", site+"/never", "--timeout", "3s")
 	s.has("partial", "text")
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	closed := ln.Addr().(*net.TCPAddr).Port

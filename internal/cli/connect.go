@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,24 +22,43 @@ import (
 
 var httpClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
+// knows says whether what holds the port is this user's host. Nothing of the command is
+// sent to it before: a program that took the port would get files and passwords.
+func knows(token string) (bool, error) {
+	challenge := api.Secret()
+	res, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d/v1/hello?challenge=%s", api.Port(), challenge))
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	said, err := io.ReadAll(io.LimitReader(res.Body, 100))
+	return err == nil && token != "" && hmac.Equal(said, []byte(api.Proof(token, challenge))), err
+}
+
 // request asks the host, and starts one if none is there and start allows it: to ask
 // after a host that is stopping must not bring up the next.
 func request(method, path string, body []byte, start bool) (*http.Response, error) {
 	started := false
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		token, terr := os.ReadFile(filepath.Join(api.StateDir(), "token"))
-		req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", api.Port(), path), bytes.NewReader(body))
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+string(token))
-		res, err := httpClient.Do(req)
-		if err == nil && res.StatusCode != http.StatusUnauthorized {
+		token, _ := os.ReadFile(filepath.Join(api.StateDir(), "token")) //nolint:errcheck // a missing token reads as a wrong one, handled below
+		known, err := knows(string(token))
+		if err == nil && known {
+			req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", api.Port(), path), bytes.NewReader(body))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Authorization", "Bearer "+string(token))
+			res, err := httpClient.Do(req)
+			if errors.Is(err, syscall.ECONNREFUSED) && time.Now().Before(deadline) {
+				continue // it stopped between the two
+			}
+			if err != nil {
+				return nil, api.Failf(api.ExitHost, "the host did not answer: %v", err)
+			}
 			return res, nil
 		}
 		if err == nil {
-			res.Body.Close()
 			// launchd starts the host on the first connection, which then writes the token.
 			if time.Now().After(deadline) {
 				return nil, api.Failf(api.ExitHost, "port %d is held by something that does not know this user's token", api.Port())
@@ -57,7 +77,6 @@ func request(method, path string, body []byte, start bool) (*http.Response, erro
 			lines := strings.Split(strings.TrimSpace(string(log)), "\n")
 			return nil, api.Failf(api.ExitHost, "%s", strings.TrimPrefix(api.FirstOf(lines[len(lines)-1], "the host did not start"), "handwheel: "))
 		}
-		_ = terr // a missing token reads as a wrong one, handled above
 		time.Sleep(50 * time.Millisecond)
 	}
 }
@@ -167,14 +186,18 @@ func (c *client) stop(force bool) int {
 	}
 	// Done means gone: the next command must not race a host that is closing.
 	pid := strings.TrimSpace(string(b))
-	for range 100 {
+	for n := range 100 {
 		if !api.Running() {
 			break
 		}
-		if n, _, _, _, err := c.fetchStatus(); err != nil || strconv.Itoa(n) != pid {
+		if now, _, _, _, err := c.fetchStatus(); err != nil || strconv.Itoa(now) != pid {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+		if n == 99 {
+			fmt.Fprintln(c.err, "handwheel: the host is still closing its browsers; `handwheel status` says when it has gone")
+			return api.ExitHost
+		}
 	}
 	fmt.Fprintln(c.out, "ok stopped")
 	return 0

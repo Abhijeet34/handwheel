@@ -87,6 +87,16 @@ func pages(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "<title>Gone</title>not here")
 	case "/away":
 		http.Redirect(w, r, "http://blocked.example/", http.StatusFound)
+	case "/moved":
+		http.Redirect(w, r, "/second", http.StatusFound)
+	case "/slowfile":
+		w.Header().Set("Content-Disposition", `attachment; filename="big.txt"`)
+		w.Header().Set("Content-Length", "20000")
+		for range 10 {
+			w.Write(bytes.Repeat([]byte("x"), 2000))
+			w.(http.Flusher).Flush()
+			time.Sleep(600 * time.Millisecond)
+		}
 	case "/file":
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="../../report.csv"`)

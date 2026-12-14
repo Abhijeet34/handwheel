@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +40,16 @@ const probe = `function () {
   if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
     list = rects(); [x, y] = mid(list[i] || list[0])
+  } else {
+    // Inside the window, and still out of sight in a pane that scrolls by itself.
+    for (let p = el.parentElement || el.getRootNode().host; p && p !== document.body && p !== document.documentElement; p = p.parentElement || p.getRootNode().host) {
+      const r = p.getBoundingClientRect()
+      if ((x < r.left || x >= r.right || y < r.top || y >= r.bottom) && getComputedStyle(p).overflow !== 'visible') {
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+        list = rects(); [x, y] = mid(list[i] || list[0])
+        break
+      }
+    }
   }
   let hit = document.elementFromPoint(x, y)
   while (hit && hit.shadowRoot) { const h = hit.shadowRoot.elementFromPoint(x, y); if (!h || h === hit) break; hit = h }
@@ -59,8 +71,12 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 	if pointForm.MatchString(target) {
 		return t.spot(ctx, target)
 	}
+	var n node
 	for {
-		n, err := t.locate(ctx, target)
+		var err error
+		if !still { // found once, only its place is in question: a role is looked up in the whole tree
+			n, err = t.locate(ctx, target)
+		}
 		if err == nil {
 			var p struct {
 				I      int
@@ -75,6 +91,9 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 			}
 			if err == nil && p.Gone {
 				err = errGone
+			}
+			if err != nil {
+				still = false
 			}
 			if err == nil && p.Wait != "" {
 				err, still = fmt.Errorf("%q", api.Clip(p.Wait, 200)), false // the page can change these words
@@ -414,8 +433,22 @@ func (t *tab) fill(ctx context.Context, target, text string) (string, error) {
 		Options      []string
 		Done, Secret bool
 	}
-	if err := t.on(ctx, n, fillStart, &r, text); err != nil {
-		return "", err
+	for began := time.Now(); ; { // a list that depends on another is filled a moment after it
+		if err := t.on(ctx, n, fillStart, &r, text); err != nil {
+			return "", err
+		}
+		if len(r.Options) == 0 || time.Since(began) > 2*time.Second {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		r.No, r.Options = "", nil
+		if n, err = t.one(ctx, target); err != nil { // the page may have put a new list in its place
+			return "", err
+		}
 	}
 	if r.No != "" {
 		for i, v := range r.Options {
@@ -470,14 +503,26 @@ var keys = map[string]keyDef{
 
 var modBits = map[string]int{"Alt": 1, "Option": 1, "Control": 2, "Ctrl": 2, "Meta": 4, "Cmd": 4, "Command": 4, "Shift": 8}
 
-// macOS edits by menu command, not by key code, so the shortcut alone does nothing.
-// An agent gets no copy or paste: the clipboard is the person's, and may hold a
-// password.
+// clipboardKey says whether a browser would copy, cut or paste at this key. The clipboard
+// is the person's, and may hold a password, so an agent has no use of it. macOS does these
+// by menu command, not by key, so there the key alone does nothing.
+func clipboardKey(system string, mods int, name string) bool {
+	ctrl, shift := mods&2 != 0, mods&8 != 0
+	if system == "darwin" {
+		return false
+	}
+	return ctrl && slices.Contains([]string{"c", "v", "x", "insert"}, strings.ToLower(name)) || shift && (name == "Insert" || name == "Delete")
+}
+
 var agentEdits = map[string]string{"a": "selectAll", "z": "undo"}
 
 var personEdits = map[string]string{"a": "selectAll", "z": "undo", "c": "copy", "x": "cut"}
 
 func (t *tab) press(ctx context.Context, combo string) error {
+	return t.pressIn(ctx, t.focused(ctx), combo)
+}
+
+func (t *tab) pressIn(ctx context.Context, sid, combo string) error {
 	parts := strings.Split(combo, "+")
 	if strings.HasSuffix(combo, "+") { // "+" itself, alone or with modifiers
 		parts = append(parts[:len(parts)-2], "+")
@@ -491,6 +536,9 @@ func (t *tab) press(ctx context.Context, combo string) error {
 		mods |= bit
 	}
 	name := parts[len(parts)-1]
+	if clipboardKey(runtime.GOOS, mods, name) {
+		return api.Failf(api.ExitUsage, "%s would use the clipboard, which is the person's; use fill or type to enter text, and text to read it", combo)
+	}
 	k, ok := keys[name]
 	key := name
 	if name == "Space" {
@@ -514,7 +562,6 @@ func (t *tab) press(ctx context.Context, combo string) error {
 	if c, ok := agentEdits[strings.ToLower(name)]; ok && mods&(2|4) != 0 {
 		ev["commands"] = []string{c}
 	}
-	sid := t.focused(ctx)
 	if err := t.b.Call(ctx, sid, "Input.dispatchKeyEvent", ev, nil); err != nil {
 		return err
 	}
@@ -560,11 +607,8 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 	}
 	p := map[string]any{"format": format}
 	if target != "" {
-		n, err := t.locate(ctx, target)
+		n, err := t.one(ctx, target)
 		if err != nil {
-			if errors.Is(err, errNone) {
-				return nil, t.timeout(target, err)
-			}
 			return nil, err
 		}
 		if n.sid != t.sid {
@@ -711,15 +755,17 @@ func doFill(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 
 func doType(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
 	return act(ctx, s, o, func(t *tab) error {
+		sid := t.focused(ctx)
 		for _, c := range o.Pos[0] {
 			var err error
 			switch {
 			case c == '\n':
-				err = t.press(ctx, "Enter")
+				err = t.pressIn(ctx, sid, "Enter")
+				sid = t.focused(ctx) // a form may have moved on to its next field
 			case c < 0x80:
-				err = t.press(ctx, string(c))
+				err = t.pressIn(ctx, sid, string(c))
 			default:
-				err = t.b.Call(ctx, t.focused(ctx), "Input.insertText", map[string]any{"text": string(c)}, nil)
+				err = t.b.Call(ctx, sid, "Input.insertText", map[string]any{"text": string(c)}, nil)
 			}
 			if err != nil {
 				return err
@@ -744,28 +790,48 @@ func doHover(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api
 }
 
 func doCheck(want bool) func(context.Context, *session, api.Options, *api.Call, *api.Reply) error {
-	const state = `function () { return this.type === 'checkbox' || this.type === 'radio' ? this.checked : this.ariaChecked === 'true' }`
+	// A label stands for its field, and is what to click when the field itself is drawn
+	// too small to see.
+	const field = `function () { return this.control || this }`
+	const face = `function () { const r = this.getBoundingClientRect(); return (r.width <= 1 || r.height <= 1 || getComputedStyle(this).visibility !== 'visible') && this.labels?.[0] || this }`
+	const state = `function () { return this.type === 'checkbox' || this.type === 'radio' ? [this.checked] : this.ariaChecked === null ? [] : [this.ariaChecked === 'true'] }`
 	return func(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
 		return act(ctx, s, o, func(t *tab) error {
 			n, err := t.one(ctx, o.Pos[0])
 			if err != nil {
 				return err
 			}
-			var on bool
+			if n, err = t.via(ctx, n, field); err != nil {
+				return err
+			}
+			var on []bool
 			if err := t.on(ctx, n, state, &on); err != nil {
 				return err
 			}
-			if on == want {
+			if len(on) == 0 { // pressed first, it could be a button that does something
+				return api.Failf(api.ExitUsage, "%s has no tick to set; click it if that is what you mean", o.Pos[0])
+			}
+			if on[0] == want {
 				r.Text = "it already was"
 				return nil
 			}
-			if err := t.click(ctx, o.Pos[0], "left", 1); err != nil {
+			at, err := t.via(ctx, n, face)
+			if err != nil {
 				return err
 			}
-			if err := t.on(ctx, n, state, &on); err == nil && on != want {
-				return api.Failf(api.ExitBug, "%s did not change when clicked", o.Pos[0])
+			if err := t.click(ctx, t.ref(at), "left", 1); err != nil {
+				return err
 			}
-			return nil
+			for began := time.Now(); ; { // a switch may ask its server first
+				on = nil
+				if err := t.on(ctx, n, state, &on); err != nil || len(on) == 0 || on[0] == want {
+					return nil //nolint:nilerr // the click may have taken the field away
+				}
+				if time.Since(began) > 3*time.Second || ctx.Err() != nil {
+					return api.Failf(api.ExitBug, "%s was clicked and did not change", o.Pos[0])
+				}
+				time.Sleep(30 * time.Millisecond)
+			}
 		})
 	}
 }

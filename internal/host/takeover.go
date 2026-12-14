@@ -119,6 +119,10 @@ func (s *session) renew() error {
 		}
 		if o == was {
 			active = t
+			s.mu.Lock()
+			s.shown = t
+			s.mu.Unlock()
+			t.show() // behind another tab it would not be drawn, and would not place the cursor
 		}
 		o.mu.Lock()
 		to, emu, next := o.url, o.emu, o.nextRef
