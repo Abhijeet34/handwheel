@@ -22,11 +22,14 @@ concurrency:
 
 jobs:
   checks:
-    name: checks (${{ matrix.os }})
+    name: checks (${{ matrix.os }}, ${{ matrix.build }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest] # both images carry Chrome
+        # Side by side rather than one after the other: the release is built without cgo,
+        # and the race detector needs it.
+        build: [race, release]
         run: ${{ fromJSON(inputs.runs || '[1]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -35,12 +38,22 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: go.mod # there is no go.sum: nothing is required
       - name: format
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       # A runner has no display, and --headed needs one. macOS has its own.
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} go test -race ./...
-      - name: the tests again, as a release is built
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} go test ./...
+      # Failing lines become annotations, which anyone can read without signing in.
+      - name: tests
+        shell: bash
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: ${{ matrix.build == 'race' && '1' || '0' }}
+          FLAGS: ${{ matrix.build == 'race' && '-race' || '' }}
+          DISPLAY_RUN: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086 # each is empty or one word, which must not be quoted into an empty argument
+          $DISPLAY_RUN go test $FLAGS ./... 2>&1 | tee "$RUNNER_TEMP/test.log" && exit 0
+          code=$?
+          grep -E -- '--- FAIL|_test\.go:[0-9]+:|^panic:|DATA RACE' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
+          exit $code
