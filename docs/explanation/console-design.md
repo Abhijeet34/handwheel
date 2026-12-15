@@ -37,7 +37,8 @@ The mark is also the console's state:
    A comment's target is marked on the picture's edges, level with the part, and named in words.
 5. A page's words are set on paper and in quotes, so a page cannot speak in the console's voice.
 6. Each fact is said once. Who drives is the largest line while you drive; what is asked is the largest line while an agent waits.
-7. When the host does not answer, the colour goes: the console does not claim to know who drives.
+7. A finger does what it does on any page: one scrolls, two enlarge. It is not a mouse with its button held.
+8. When the host does not answer, the colour goes: the console does not claim to know who drives.
 
 ## Type and colour
 

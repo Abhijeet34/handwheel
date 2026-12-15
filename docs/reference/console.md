@@ -47,3 +47,6 @@ JSON body, answered `{"ok":true}` or `{"ok":false,"error":"..."}`.
 
 `mods` is the sum of Alt 1, Control 2, Meta 4, Shift 8.
 Input, `nav` and `keep` are refused unless the person is driving.
+
+On a touch screen a tap is a click, one finger drawn over the page is the wheel, and one held still for 450 ms and then moved is a drag.
+Two fingers enlarge the picture up to five times and move it; that stays in the console, and the page is not told.

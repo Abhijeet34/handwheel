@@ -313,6 +313,8 @@ function draw() {
     $("band").focus();
   }
   keys.hidden = !can || !tab || tab.crashed;
+  if (keys.hidden || zoom.on !== picked) letGo();
+  zoom.on = picked;
   $("comment").disabled = !online || !tab || tab.crashed;
   drawHint();
 
@@ -364,6 +366,8 @@ $("dialog").addEventListener("submit", (e) => { e.preventDefault(); answerDialog
 $("dialog-no").addEventListener("click", () => answerDialog(false));
 $("dialog").addEventListener("keydown", (e) => { if (e.key === "Escape") answerDialog(false); });
 
+const fingered = () => matchMedia("(pointer: coarse)").matches;
+const FINGERS = "Draw a finger to scroll, hold then move to drag, pinch to enlarge.";
 function drawHint() {
   const hint = $("hint");
   const focused = document.activeElement === $("keys");
@@ -375,11 +379,17 @@ function drawHint() {
   hint.dataset.want = want;
   hint.replaceChildren();
   if (want === "in") {
-    hint.append("Your keys go to the page. ", el("kbd", "", "Shift"), " ", el("kbd", "", "Esc"), " brings them back here.");
+    hint.append("Your keys go to the page. ");
+    if (fingered()) hint.append(FINGERS);
+    else {
+      const out = el("span", "by-key");
+      out.append(el("kbd", "", "Shift"), " ", el("kbd", "", "Esc"), " brings them back here.");
+      hint.append(out);
+    }
   } else if (want === "barred") {
     hint.append("This host is blocked for this session. Press Allow beside its name, then Reload.");
   } else if (want === "out") {
-    hint.append("Click the page, or tab to it, to type in it.");
+    hint.append(fingered() ? "Tap the page to click and type. " + FINGERS : "Click the page, or tab to it, to type in it.");
   }
 }
 
@@ -761,7 +771,10 @@ function drawAbout() {
   $("point").append(x, y);
 }
 function commenting(open) {
-  if (open) releaseKeys();
+  if (open) {
+    releaseKeys();
+    letGo(); // a part is pointed at on the whole picture
+  }
   about = null;
   drawAbout();
   $("comment-form").hidden = $("point").hidden = !open;
@@ -815,16 +828,98 @@ function drive(body) {
   if (mine()) send({ session: picked, ...body }, true);
 }
 
+// Fingers work as on any page: a tap clicks, one finger scrolls, one held still and then
+// moved drags. Two enlarge the picture here and move it, which the page is not told.
+const fingers = new Map(); // pointer id -> where it is
+const touch = { does: "", from: null, hold: 0, gap: 0 };
+const zoom = { by: 1, x: 0, y: 0, on: "" };
+function zoomTo(by, x, y) {
+  const { clientWidth: w, clientHeight: h } = $("frame");
+  zoom.by = Math.max(1, Math.min(5, by));
+  zoom.x = Math.min(0, Math.max(w * (1 - zoom.by), x));
+  zoom.y = Math.min(0, Math.max(h * (1 - zoom.by), y));
+  const to = zoom.by === 1 ? "" : `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.by})`;
+  $("shot").style.transform = keys.style.transform = to;
+}
+function finger(e, phase, count) {
+  drive({ do: "mouse", phase, ...at(e), button: "left", clicks: count, mods: 0 });
+}
+// The middle of two fingers, from the picture's own corner, and how far apart they are.
+function pair() {
+  const [a, b] = fingers.values();
+  const r = $("frame").getBoundingClientRect();
+  return { x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top, gap: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+}
+function fingerDown(e) {
+  const now = { clientX: e.clientX, clientY: e.clientY };
+  fingers.set(e.pointerId, now);
+  clearTimeout(touch.hold);
+  if (fingers.size === 1) {
+    Object.assign(touch, { does: "tap", from: now });
+    touch.hold = setTimeout(() => { touch.does = "drag"; finger(now, "down", 1); }, 450);
+  } else {
+    if (touch.does === "drag") finger(touch.from, "up", 1);
+    touch.does = fingers.size === 2 ? "zoom" : "";
+    if (touch.does) touch.from = pair();
+  }
+}
+function fingerMove(e) {
+  if (!fingers.has(e.pointerId)) return;
+  const now = { clientX: e.clientX, clientY: e.clientY };
+  fingers.set(e.pointerId, now);
+  const from = touch.from;
+  if (touch.does === "zoom") {
+    const to = pair();
+    const by = Math.max(1, Math.min(5, zoom.by * to.gap / from.gap));
+    // what was under the fingers stays under them
+    zoomTo(by, to.x - (from.x - zoom.x) * by / zoom.by, to.y - (from.y - zoom.y) * by / zoom.by);
+    touch.from = to;
+    return;
+  }
+  if (touch.does === "tap") {
+    if (Math.hypot(now.clientX - from.clientX, now.clientY - from.clientY) < 8) return;
+    clearTimeout(touch.hold);
+    touch.does = "scroll";
+  }
+  if (touch.does === "scroll") {
+    const a = at(from), b = at(now);
+    if (a.x === b.x && a.y === b.y) return; // less than a pixel of the page: kept for the next move
+    drive({ do: "wheel", ...b, dx: a.x - b.x, dy: a.y - b.y, mods: 0 });
+  } else if (touch.does === "drag") finger(now, "move", 0);
+  touch.from = now;
+}
+function fingerUp(e) {
+  if (!fingers.delete(e.pointerId)) return;
+  clearTimeout(touch.hold);
+  if (touch.does === "drag") finger(e.type === "pointerup" ? e : touch.from, "up", 1);
+  else if (touch.does === "tap" && e.type === "pointerup") {
+    const n = clicks(e);
+    finger(e, "move", 0);
+    finger(e, "down", n);
+    finger(e, "up", n);
+  }
+  touch.does = ""; // the finger left after a pinch does nothing until it is lifted
+}
+function letGo() {
+  clearTimeout(touch.hold);
+  fingers.clear();
+  touch.does = "";
+  if (zoom.by !== 1) zoomTo(1, 0, 0);
+}
+
 keys.addEventListener("pointerdown", (e) => {
   keys.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") return fingerDown(e);
   drive({ do: "mouse", phase: "down", ...at(e), button: BUTTONS[e.button] || "none", clicks: clicks(e), mods: mods(e) });
 });
 keys.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "touch") return fingerMove(e);
   const button = e.buttons & 1 ? "left" : e.buttons & 2 ? "right" : e.buttons & 4 ? "middle" : "none";
   drive({ do: "mouse", phase: "move", ...at(e), button, clicks: 0, mods: mods(e) });
 });
 for (const type of ["pointerup", "pointercancel"]) {
   keys.addEventListener(type, (e) => {
+    if (e.pointerType === "touch") return fingerUp(e);
     drive({ do: "mouse", phase: "up", ...at(e), button: BUTTONS[e.button] || "left", clicks: press.count, mods: mods(e) });
   });
 }

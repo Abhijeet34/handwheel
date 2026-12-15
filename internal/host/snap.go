@@ -493,7 +493,7 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 	if err := t.eval(ctx, "document.querySelectorAll("+string(q)+").length", &count); err != nil {
 		if errors.As(err, new(*jsError)) {
 			if m := roleForm.FindStringSubmatch(target); m != nil {
-				return node{}, api.Failf(api.ExitUsage, "%s is not a role a target may use, and %q is no CSS selector; use a ref, or text:<words>", m[1], target)
+				return node{}, api.Failf(api.ExitUsage, "%s is not a role a target may use, and %q is no CSS selector; use a ref, text:<words>, or a role such as button, link, textbox, checkbox, combobox or heading: button:Save", m[1], target)
 			}
 			return node{}, api.Failf(api.ExitUsage, "%q is not a ref, role:name or CSS selector", target)
 		}

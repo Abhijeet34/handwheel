@@ -19,6 +19,7 @@ func TestReadAndAct(t *testing.T) {
 	snap := s.has(`heading "Home" h1`, "snap")
 	s.has(`"clicked"`, "click", refOf(t, snap, `button "Go"`))
 	s.ok("fill", "textbox:Name", "Ada")
+	s.fails(api.ExitUsage, "a role such as button", "fill", "role:textbox:Name", "Ada")
 	s.has("Ada", "text", "#name")
 	s.ok("fill", "#name", "")
 	s.has("\"\"", "eval", "JSON.stringify(document.querySelector('#name').value)")

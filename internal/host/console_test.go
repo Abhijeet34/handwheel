@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -399,4 +403,103 @@ func TestTheConsoleHearsThatTheHostIsAlive(t *testing.T) {
 		}
 	}
 	t.Fatalf("no beat: %v", lines.Err())
+}
+
+// The console is opened on a phone's screen and worked with fingers, and the page it
+// drives says what reached it.
+func TestFingersDriveThePage(t *testing.T) {
+	s := open(t, "/")
+	p := enter(t)
+	// A session may not reach its own host, so the phone goes by way of the test.
+	to, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", theHost().port))
+	way := httptest.NewServer(&httputil.ReverseProxy{FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0), Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(to)
+		r.Out.Header.Del("Origin")
+		r.Out.AddCookie(p.c.Transport.(cookieJar).c)
+	}})
+	defer func() { hw(s.name+"-phone", "end"); way.CloseClientConnections(); way.Close() }() // the live picture never ends by itself
+	phone := sess{t, s.name + "-phone"}
+	phone.ok("open", way.URL+theHost().path+"#"+s.name)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := phone.h(t).page()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m, v := range map[string]map[string]any{
+		"Emulation.setDeviceMetricsOverride": {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true},
+		"Emulation.setTouchEmulationEnabled": {"enabled": true, "maxTouchPoints": 2},
+	} {
+		if err := c.call(ctx, m, v, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	phone.ok("wait", "#keys", "--timeout", "10s")
+	phone.ok("wait", "#shot", "--timeout", "10s")
+	phone.ok("eval", "document.querySelector('#frame').scrollIntoView({ block: 'center' }); 1")
+	var r [4]float64
+	if err := c.eval(ctx, "(() => { const r = document.querySelector('#frame').getBoundingClientRect(); return [r.x, r.y, r.width, r.height] })()", &r); err != nil {
+		t.Fatal(err)
+	}
+	put := func(kind string, at ...[2]float64) { // places in the picture, 0 to 1
+		t.Helper()
+		pts := []map[string]any{}
+		for i, a := range at {
+			pts = append(pts, map[string]any{"x": r[0] + a[0]*r[2], "y": r[1] + a[1]*r[3], "id": i})
+		}
+		if err := c.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": pts}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Taking the wheel opened the page again, without what an agent's script did to it.
+	x := s.h(t)
+	x.scrubbing.Lock()
+	x.scrubbing.Unlock() //nolint:staticcheck // only to wait for it
+	driven, _ := x.page()
+	if err := driven.eval(ctx, `document.body.innerHTML = '<div style="height:4000px;background:linear-gradient(red,blue)"></div>'; window.saw = []; for (const k of ['mousedown', 'mouseup', 'click']) addEventListener(k, e => saw.push(k + ' ' + e.clientX + ' ' + e.clientY)); 1`, new(int)); err != nil {
+		t.Fatal(err)
+	}
+	until := func(what, js string) {
+		t.Helper()
+		ok := false
+		for end := time.Now().Add(5 * time.Second); !ok && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			driven.eval(ctx, js, &ok)
+		}
+		if !ok {
+			var saw string
+			driven.eval(ctx, "JSON.stringify([scrollY, saw])", &saw)
+			t.Fatalf("%s: the page has %s", what, saw)
+		}
+	}
+	put("touchStart", [2]float64{.5, .8})
+	for _, y := range []float64{.7, .6, .5, .4, .3} {
+		put("touchMove", [2]float64{.5, y})
+	}
+	put("touchEnd")
+	until("a finger drawn up scrolls", "scrollY > 200 && saw.length === 0")
+	put("touchStart", [2]float64{.5, .5})
+	put("touchEnd")
+	until("a tap clicks once", "saw.map(x => x.split(' ')[0]).join() === 'mousedown,mouseup,click'")
+	phone.has("keys", "eval", "document.activeElement.id") // so a phone's keyboard comes up
+	phone.has("pinch to enlarge", "eval", "document.querySelector('#hint').innerText")
+	driven.eval(ctx, "saw = [], 1", new(int))
+	put("touchStart", [2]float64{.2, .5})
+	time.Sleep(700 * time.Millisecond)
+	put("touchMove", [2]float64{.6, .5})
+	put("touchEnd")
+	until("held, then moved, drags", "saw.length >= 2 && saw[0].startsWith('mousedown') && saw[1].startsWith('mouseup') && saw[1].split(' ')[1] - saw[0].split(' ')[1] > innerWidth * .3")
+	driven.eval(ctx, "saw = [], window.was = scrollY, 1", new(int))
+	put("touchStart", [2]float64{0, .5}, [2]float64{.2, .5})
+	put("touchMove", [2]float64{0, .5}, [2]float64{.4, .5})
+	put("touchEnd")
+	var by float64
+	if err := c.eval(ctx, "new DOMMatrix(getComputedStyle(document.querySelector('#shot')).transform).a", &by); err != nil || by < 1.8 || by > 2.2 {
+		t.Fatalf("two fingers drawn apart enlarged the picture %v times, %v", by, err)
+	}
+	put("touchStart", [2]float64{.5, .5})
+	put("touchEnd")
+	until("a tap on the enlarged picture lands on what is under it, and the pinch was not told", "scrollY === was && saw.length === 3 && Math.abs(saw[2].split(' ')[1] - innerWidth * .25) < innerWidth * .03")
+	p.do(map[string]any{"session": s.name, "do": "handback"})
+	phone.ok("wait", "#shot:not([style*=scale])", "--timeout", "5s")
 }
