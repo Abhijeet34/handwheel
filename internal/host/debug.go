@@ -235,7 +235,7 @@ func doAudit(ctx context.Context, s *session, _ api.Options, _ *api.Call, r *api
 	if err := t.apart(ctx, faint, &page); err != nil {
 		return err
 	}
-	_, all, err := t.snapshot(ctx, nil, true, false)
+	all, err := t.roles(ctx)
 	if err != nil {
 		return err
 	}

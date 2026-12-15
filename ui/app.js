@@ -894,6 +894,7 @@ function fingerUp(e) {
   clearTimeout(touch.hold);
   if (touch.does === "drag") finger(e.type === "pointerup" ? e : touch.from, "up", 1);
   else if (touch.does === "tap" && e.type === "pointerup") {
+    keys.focus({ preventScroll: true }); // or a phone shows no keyboard: after a tap the browser did not always do it
     const n = clicks(e);
     finger(e, "move", 0);
     finger(e, "down", n);

@@ -11,12 +11,34 @@ import (
 	"github.com/Abhijeet34/handwheel/internal/api"
 )
 
+const tables = "table, [role=grid], [role=treegrid], [role=table]"
+
 // gridOf is a table as rows of words. A cell that spans several columns or rows is
 // repeated in each, so that every row has its values under the right heading. Rows a page
 // keeps folded away are read too, and counted, as nobody looking at the page sees them.
+// A grid made of plain elements with roles says by number which row and column a cell is:
+// it may draw its fixed columns apart from the rest, and only the rows in view.
 const gridOf = `function (head) {
-  const t = this.closest('table')
+  const t = this.closest(` + "'" + tables + "'" + `)
   if (!t) return null
+  if (t.localName !== 'table') {
+    const all = new Map(), of = (e) => e.closest('[role=grid], [role=treegrid], [role=table]') === t
+    let n = 0, cells = 0
+    for (const r of t.querySelectorAll('[role=row]')) {
+      if (!of(r)) continue
+      const at = +r.ariaRowIndex || 'n' + n++, row = all.get(at) || []
+      let x = 0
+      for (const c of r.querySelectorAll('[role=cell], [role=gridcell], [role=columnheader], [role=rowheader]')) {
+        if (c.closest('[role=row]') !== r) continue
+        const y = +c.ariaColIndex ? +c.ariaColIndex - 1 : x
+        row[Math.min(y, 1000)] = (c.checkVisibility() ? c.innerText : c.textContent).trim().replace(/\s+/g, ' '); x = y + 1
+      }
+      if (row.length) all.set(at, row)
+      if ((cells += row.length) > 200000) throw new Error('too big')
+    }
+    const rows = [...all].sort((a, b) => (+a[0] || 0) - (+b[0] || 0)).map((r) => Array.from(r[1], (c) => c ?? ''))
+    return { hidden: 0, count: Math.max(+t.ariaRowCount || 0, rows.length), drawn: rows.length, rows: head ? rows.slice(0, 1) : rows }
+  }
   const out = []
   let hidden = 0, cells = 0
   // A span ends with its section, as the browser draws it.
@@ -45,6 +67,7 @@ const gridOf = `function (head) {
 type grid struct {
 	Rows          [][]string
 	Hidden, Count int
+	Drawn         int // rows of a grid that are on the page now
 }
 
 // published is what a page says about itself for other programs to read.
@@ -84,6 +107,9 @@ func doData(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 		if g.Hidden > 0 {
 			t.note("%d cells of it are hidden on the page", g.Hidden)
 		}
+		if g.Drawn > 0 && g.Count > g.Drawn {
+			t.note("the table says it has %d rows and holds %d of them now; `handwheel scroll down %s` brings the next", g.Count, g.Drawn, o.Pos[0])
+		}
 		r.Page, err = written(g.Rows)
 		return err
 	}
@@ -97,12 +123,12 @@ func doData(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	}
 	root := node{t.sid, doc.Root.BackendNodeID}
 	var count int
-	if err := t.on(ctx, root, `function () { return this.querySelectorAll('table').length }`, &count); err != nil {
+	if err := t.on(ctx, root, `function () { return this.querySelectorAll('`+tables+`').length }`, &count); err != nil {
 		return err
 	}
 	var out []string
 	for i := range min(count, 50) {
-		n, err := t.via(ctx, root, fmt.Sprintf(`function () { return this.querySelectorAll('table')[%d] }`, i))
+		n, err := t.via(ctx, root, fmt.Sprintf(`function () { return this.querySelectorAll('%s')[%d] }`, tables, i))
 		if err != nil {
 			break // the page is changing; what was found still stands
 		}

@@ -30,6 +30,12 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// A client that finds no host starts its own program as one. Here that is this binary,
+	// which would run every test again, and each of those runs could start another.
+	if len(os.Args) == 2 && os.Args[1] == "host" {
+		fmt.Fprintln(os.Stderr, "handwheel: the host of the tests is gone")
+		os.Exit(api.ExitHost)
+	}
 	os.Exit(func() int {
 		dir, err := os.MkdirTemp("", "hw-test-")
 		if err != nil {
@@ -72,6 +78,9 @@ func pages(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if b, ok := fixtures[r.URL.Path]; ok {
 		io.WriteString(w, strings.NewReplacer("{{OTHER}}", siteURL, "{{HERE}}", site).Replace(b))
+		return
+	}
+	if reaching(w, r) {
 		return
 	}
 	switch r.URL.Path {

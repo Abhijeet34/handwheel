@@ -237,15 +237,23 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 		s.mu.Unlock()
 	}
 	if len(r.Page) > maxOut {
-		r.Page = strings.ToValidUTF8(r.Page[:maxOut], "")
-		if i := strings.LastIndexByte(r.Page, '\n'); i > maxOut/2 { // half a line would read as a whole one
-			r.Page = r.Page[:i]
+		end := ""
+		if (c.Args[0] == "log" || c.Args[0] == "net") && len(o.Pos) == 0 { // the latest is what was asked about
+			r.Page, end = strings.ToValidUTF8(r.Page[len(r.Page)-maxOut:], ""), " and the oldest lines left out"
+			if i := strings.IndexByte(r.Page, '\n'); i >= 0 && i < maxOut/2 {
+				r.Page = r.Page[i+1:]
+			}
+		} else {
+			r.Page = strings.ToValidUTF8(r.Page[:maxOut], "")
+			if i := strings.LastIndexByte(r.Page, '\n'); i > maxOut/2 { // half a line would read as a whole one
+				r.Page = r.Page[:i]
+			}
 		}
 		narrow := "ask for less"
 		if _, ok := v.Flags["find"]; ok {
 			narrow = "--find <words> narrows it"
 		}
-		r.Notes = append(r.Notes, fmt.Sprintf("cut at %d bytes; %s, or raise --max", maxOut, narrow))
+		r.Notes = append(r.Notes, fmt.Sprintf("cut at %d bytes%s; %s, or raise --max", maxOut, end, narrow))
 	}
 	if !taken {
 		done(&r)
@@ -270,13 +278,27 @@ func (s *session) redact(name string, o api.Options, line string, r *api.Reply) 
 		}
 		return strings.Replace(line, quoteAll(o.Pos[:1])[0], quoteAll([]string{bare(at)})[0], 1)
 	}
-	if name == "type" || (name == "fill" && strings.HasPrefix(r.Text, "(")) {
-		if name == "type" {
-			return fmt.Sprintf("type (%d characters)", len([]rune(o.Pos[0])))
-		}
-		return "fill " + quoteAll(o.Pos[:1])[0] + " " + r.Text
+	if name == "type" {
+		return fmt.Sprintf("type (%d characters)", len([]rune(o.Pos[0])))
+	}
+	if name == "fill" {
+		return "fill " + strings.Join(s.without(o.Pos, func(v string) string { return fmt.Sprintf("(%d characters)", len([]rune(v))) }), " ")
 	}
 	return line
+}
+
+// without is the words of the last fill, quoted, with something else for each that went into
+// a password field.
+func (s *session) without(words []string, other func(string) string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := quoteAll(words)
+	for i := range out {
+		if s.secret[i] {
+			out[i] = other(words[i])
+		}
+	}
+	return out
 }
 
 func duration(t string) (time.Duration, error) {

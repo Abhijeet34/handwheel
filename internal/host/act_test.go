@@ -38,7 +38,7 @@ func TestForms(t *testing.T) {
 	s.has("false", "eval", "document.querySelector('#c').checked")
 	s.ok("fill", "#d", "2026-12-14")
 	s.has("2026-12-14", "eval", "document.querySelector('#d').value")
-	s.fails(api.ExitUsage, "refused", "fill", "#d", "tomorrow")
+	s.fails(api.ExitUsage, "takes yyyy-mm-dd", "fill", "#d", "tomorrow")
 	s.ok("fill", "#ce", "new text")
 	s.has("new text", "text", "#ce")
 	s.has(`now holds "ABC"`, "fill", "#up", "abc")
@@ -57,7 +57,7 @@ func TestForms(t *testing.T) {
 	s.ok("upload", "#f", f, twin)
 	s.has("uploaded words|other words", "eval", "Promise.all([...document.querySelector('#f').files].map(f => f.text())).then(x => x.join('|'))")
 	s.ok("upload", "#f", f)
-	s.ok("click", "button:Send")
+	s.ok("click", "role:button:Send") // as an agent that took "role:name" at its word has typed it
 	s.has(`"body":"uploaded words"`, "text")
 	s.has(`"name":"note.txt"`, "text")
 	s.fails(api.ExitUsage, "no such file", "upload", "#f", "/nowhere/x")

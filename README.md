@@ -99,6 +99,7 @@ handwheel mock /api/cart --status 500
 handwheel emulate --size 390x844 --mobile --net 3g
 ```
 
+`text` reads a PDF as it reads a page, `data` prints a table or a grid as CSV, `net 5 --full` shows what a request sent and got or what a WebSocket said, and `save page <file>` keeps the page itself.
 `audit` lists controls with no name and text too faint to read, `perf` gives the paint and layout times, and `mock` shows how a page copes when its server fails.
 
 ### Traffic recorded today

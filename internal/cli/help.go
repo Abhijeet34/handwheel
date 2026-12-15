@@ -12,16 +12,16 @@ const help = `handwheel drives a real browser for an agent, and lets a person ta
   See       open <url>   snap [target] [-i]   text [target]   shot <file>   eval <js>
             data [table]   html [target]   css <t> [property]   log   net   tabs
   Act       click <t>   fill <t> <text or option>   type <text>   press <key>   hover <t>
-            drag <t> <t>   check <t>   uncheck <t>   scroll <where>   upload <t> <file>...
-            back   forward   reload   tab <n>   close   save <download n> <file>   emulate ...
+            drag <t> <t>...   check <t>   uncheck <t>   scroll <where>   upload <t> <file>...
+            back   forward   reload   tab <n>   close   save <download n | page> <file>   emulate ...
   Wait      wait <t> [--gone | --value <text> | --count n] | --text <words> | --url <part> | --idle
   Person    ask "<what they should do>"   console   forget <site> (a kept sign-in)
   Build     perf   audit   cookies   mock <part of address> [--status n] [--body text]
   Session   end   status   script [file]   run [file] [name=value]   (script: this session as a file run repeats)
   Host      host   stop   install   uninstall   version
 
-A target is a ref from snap (e12), role:name (button:Sign in), text:words (text:Fix
-login), a CSS selector, or a point of the page (300,200). handwheel help <command> says more about one.
+A target is a ref from snap (e12), a role and its name (button:Sign in), text:words
+(text:Fix login), a CSS selector, or a point of the page (300,200). handwheel help <command> says more about one.
 Actions wait for their target, and print the address only when it has changed.
 Any action given --changed also prints what it changed on the page, so no snap is needed.
 Text a page wrote comes between <<page and page>>,

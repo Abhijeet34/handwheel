@@ -82,7 +82,7 @@ func (s *session) step(ctx context.Context, args []string, o api.Options) func(r
 	var lost []string
 	if t != nil {
 		for i, a := range out[1:] {
-			if refForm.MatchString(a) && (i == 0 || args[0] == "drag" || args[0] == "fill" && i%2 == 0) {
+			if refForm.MatchString(a) && (i == 0 || args[0] == "drag" || args[0] == "scroll" || args[0] == "fill" && i%2 == 0) {
 				if q, ok := t.stable(ctx, a); ok {
 					out[i+1] = q
 				} else {
@@ -102,13 +102,16 @@ func (s *session) step(ctx context.Context, args []string, o api.Options) func(r
 				line = strings.Replace(line, quoteAll(o.Pos[:1])[0], quoteAll([]string{bare(at)})[0], 1)
 				line = "# the address carried a sign-in, left out here\n" + line
 			}
-		case args[0] == "fill" && strings.HasPrefix(r.Text, "("), args[0] == "type" && t != nil && t.secretFocus(ctx):
-			// A password is the person's, or the agent's to give again; never kept here.
-			if args[0] == "type" {
-				line = "type '{{password}}'"
-			} else {
-				line = "fill " + quoteAll(out[1:2])[0] + " '{{password}}'"
+		// A password is the person's, or the agent's to give again; never kept here.
+		case args[0] == "fill":
+			s.mu.Lock()
+			some := len(s.secret) > 0
+			s.mu.Unlock()
+			if words, err := api.Parse(out[1:], api.Commands["fill"].Flags); some && err == nil {
+				line = "fill " + strings.Join(s.without(words.Pos, func(string) string { return "'{{password}}'" }), " ")
 			}
+		case args[0] == "type" && t != nil && t.secretFocus(ctx):
+			line = "type '{{password}}'"
 		}
 		if len(lost) > 0 {
 			line = fmt.Sprintf("# %s named nothing that stays the same; snap and name it again\n%s", strings.Join(lost, ", "), line)

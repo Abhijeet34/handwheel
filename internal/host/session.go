@@ -19,6 +19,8 @@ import (
 // session is one agent's browser: its own cookies, its own egress, its own tabs,
 // its own log. Nothing in it is visible to another session.
 type session struct {
+	secret   map[int]bool // which words of the last fill went into a password field; under mu
+	clipped  [2]string    // what the agent copied, as text and as HTML; under mu
 	h        *host
 	id, name string
 	pol      *egress.Policy
@@ -149,6 +151,13 @@ func (s *session) connect(ctx context.Context, headed bool) error {
 			s.forget(nb, c.BrowserContextID)
 		}
 	}()
+	// A page that asks for a camera, a place or leave to notify waits for an answer nobody
+	// sees the question of. In a window a person does; here it is told no at once.
+	if !headed {
+		if err := nb.Call(ctx, "", "Browser.grantPermissions", map[string]any{"permissions": granted(false), "browserContextId": c.BrowserContextID}, nil); err != nil {
+			return err
+		}
+	}
 	// Downloads land in the session's own directory under a name the page does not choose.
 	if err := nb.Call(ctx, "", "Browser.setDownloadBehavior", map[string]any{
 		"behavior": "allowAndName", "browserContextId": c.BrowserContextID, "downloadPath": s.dir, "eventsEnabled": true}, nil); err != nil {

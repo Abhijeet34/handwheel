@@ -2,12 +2,15 @@ package host
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Abhijeet34/handwheel/internal/api"
@@ -184,6 +187,9 @@ func (t *tab) attach(ctx context.Context, target string, files []api.Upload, r *
 	if err != nil {
 		return err
 	}
+	if n, err = t.field(ctx, n, target, len(files)); err != nil {
+		return err
+	}
 	// The client read these with its own permissions. A path would let a page, or
 	// a sandboxed agent, send a file only this host can read.
 	var paths []string
@@ -226,10 +232,124 @@ func (t *tab) attach(ctx context.Context, target string, files []api.Upload, r *
 	return nil
 }
 
+// field is the file field a target is, or the one it leads to: many pages hide theirs, and
+// some make it only when their button is pressed.
+func (t *tab) field(ctx context.Context, n node, target string, files int) (node, error) {
+	var is bool
+	if err := t.on(ctx, n, `function () { const e = this.control || this; return e.localName === 'input' && e.type === 'file' }`, &is); err != nil {
+		return n, err
+	}
+	if is {
+		return t.via(ctx, n, "function () { return this.control || this }")
+	}
+	if err := t.click(ctx, target, clicking{button: "left", times: 1}); err != nil {
+		return n, err
+	}
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var got chooser
+	if err := t.until(c, func() bool {
+		if t.choosing != nil {
+			got, t.choosing = *t.choosing, nil
+			return true
+		}
+		return false
+	}); err != nil {
+		if ctx.Err() != nil || c.Err() == nil {
+			return n, err
+		}
+		return n, api.Failf(api.ExitUsage, "%s is not a file field, and a click on it asked for no file", target)
+	}
+	switch {
+	case got.node.backend == 0:
+		return n, api.Failf(api.ExitUsage, "%s asks for files in a way only a person can answer; use `handwheel ask`", target)
+	case files > 1 && !got.many:
+		return n, api.Failf(api.ExitUsage, "%s takes one file", target)
+	}
+	return got.node, nil
+}
+
+// whole is the file a page is, or the HTML it came as.
+func (t *tab) whole(ctx context.Context) ([]byte, error) {
+	t.mu.Lock()
+	var doc *netReq
+	for _, q := range t.net {
+		if q.id == t.loader {
+			doc = q
+		}
+	}
+	at, frame := t.source, t.frame
+	t.mu.Unlock()
+	if doc != nil && t.kind() != "application/pdf" { // of a PDF the browser keeps its viewer's page instead
+		if b, _, err := t.body(ctx, doc); err == nil && len(b) > 0 {
+			return b, nil
+		}
+	}
+	// The browser hands some kinds to a viewer and keeps no copy, so it is asked again,
+	// by the page itself: with its cookies, and within the session's limits.
+	var r struct {
+		Resource struct {
+			Success      bool
+			NetErrorName string
+			Stream       string
+		}
+	}
+	if err := t.call(ctx, "Network.loadNetworkResource", map[string]any{"frameId": frame, "url": at, "options": map[string]any{"disableCache": false, "includeCredentials": true}}, &r); err != nil {
+		return nil, err
+	}
+	if !r.Resource.Success || r.Resource.Stream == "" {
+		return nil, api.Failf(api.ExitHost, "the page could not be fetched again: %s", api.FirstOf(r.Resource.NetErrorName, "its site refused"))
+	}
+	defer t.b.Send(t.sid, "IO.close", map[string]any{"handle": r.Resource.Stream})
+	var out []byte
+	for {
+		var part struct {
+			Data               string
+			Base64Encoded, EOF bool
+		}
+		if err := t.call(ctx, "IO.read", map[string]any{"handle": r.Resource.Stream, "size": 1 << 20}, &part); err != nil {
+			return nil, err
+		}
+		b := []byte(part.Data)
+		if part.Base64Encoded {
+			var err error
+			if b, err = base64.StdEncoding.DecodeString(part.Data); err != nil {
+				return nil, err
+			}
+		}
+		if out = append(out, b...); len(out) > 200<<20 {
+			return nil, api.Failf(api.ExitUsage, "the page is over 200 MB, the most that is saved")
+		}
+		if part.EOF {
+			return out, nil
+		}
+	}
+}
+
 func doSave(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) (err error) {
+	if what, num, is := strings.Cut(o.Pos[0], ":"); what == "page" || is && what == "net" {
+		t, err := s.page()
+		if err != nil {
+			return err
+		}
+		if what == "page" {
+			r.File, err = t.whole(ctx)
+			return err
+		}
+		q, err := t.numbered(num)
+		if err != nil {
+			return err
+		}
+		if r.File, _, err = t.body(ctx, q); errors.Is(err, errTheirs) {
+			return api.Failf(api.ExitHuman, "request %s: %v", num, err)
+		} else if err != nil && ctx.Err() == nil {
+			return api.Failf(api.ExitUsage, "the browser kept no body for request %s", num)
+		}
+		return err
+	}
 	n, err := strconv.Atoi(o.Pos[0])
 	if err != nil {
-		return api.Failf(api.ExitUsage, "save takes a download's number, from 1; click what starts the download first, then `handwheel save 1 <file>`")
+		return api.Failf(api.ExitUsage, "save takes a download's number, from 1, or page, or net:<number>; click what starts a download first, then `handwheel save 1 <file>`")
 	}
 	// The next one may be on its way still: a link with a download attribute starts it
 	// with nothing on the page to say so, and the browser announces it a moment later.

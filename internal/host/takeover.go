@@ -36,6 +36,10 @@ func (s *session) take() {
 	for _, t := range s.tabs {
 		t.mu.Lock()
 		t.had = [2]int{t.dropped + len(t.console), t.netGone + len(t.net)}
+		for _, q := range t.net { // a socket opened before goes on talking, of what the person does
+			q.had = q.lost + len(q.talk)
+			q.theirs = q.theirs || q.end == 0
+		}
 		t.mu.Unlock()
 	}
 	if s.stop != nil {

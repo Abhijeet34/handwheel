@@ -482,7 +482,7 @@ func TestFingersDriveThePage(t *testing.T) {
 	put("touchStart", [2]float64{.5, .5})
 	put("touchEnd")
 	until("a tap clicks once", "saw.map(x => x.split(' ')[0]).join() === 'mousedown,mouseup,click'")
-	phone.has("keys", "eval", "document.activeElement.id") // so a phone's keyboard comes up
+	phone.ok("wait", "#keys:focus") // so a phone's keyboard comes up
 	phone.has("pinch to enlarge", "eval", "document.querySelector('#hint').innerText")
 	driven.eval(ctx, "saw = [], 1", new(int))
 	put("touchStart", [2]float64{.2, .5})

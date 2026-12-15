@@ -87,10 +87,19 @@ func (t *tab) emulate(ctx context.Context, e emulation) error {
 	t.s.mu.Lock()
 	id := t.s.ctxID
 	t.s.mu.Unlock()
-	if err := t.b.Call(ctx, "", "Browser.grantPermissions", map[string]any{"permissions": []string{"geolocation"}, "browserContextId": id}, nil); err != nil {
+	if err := t.b.Call(ctx, "", "Browser.grantPermissions", map[string]any{"permissions": granted(true), "browserContextId": id}, nil); err != nil {
 		return err
 	}
 	return t.call(ctx, "Emulation.setGeolocationOverride", map[string]any{"latitude": e.Lat, "longitude": e.Lon, "accuracy": 20}, nil)
+}
+
+// granted is what pages may do without being asked about it. The browser refuses the rest.
+func granted(place bool) []string {
+	out := []string{"clipboardSanitizedWrite", "storageAccess", "backgroundSync", "sensors", "paymentHandler", "durableStorage", "wakeLockScreen", "backgroundFetch"}
+	if place {
+		out = append(out, "geolocation")
+	}
+	return out
 }
 
 func (t *tab) sessions() []string {

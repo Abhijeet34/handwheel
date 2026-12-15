@@ -179,6 +179,9 @@ func (p *Policy) Check(ctx context.Context, host string, port int) ([]string, er
 			// A dev server is the commonest page an agent opens. A public name that
 			// points here is an attack on it, so only the loopback names count.
 			if host != "localhost" && !strings.HasSuffix(host, ".localhost") && !IsLoopback(host) {
+				if ip.IsUnspecified() { // no site is there: it is how a DNS that filters adverts says no
+					return nil, errors.New("the DNS of this machine or its network answers 0.0.0.0 for it, as one that filters sites does")
+				}
 				return nil, errors.New("a public name that points at this machine")
 			}
 			if denied(port) {

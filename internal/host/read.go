@@ -2,11 +2,13 @@ package host
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,7 +224,13 @@ func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 		return err
 	}
 	if len(o.Pos) == 0 {
-		r.Page, _, err = t.words(ctx, true)
+		var whole bool
+		if r.Page, whole, err = t.words(ctx, true); err == nil && !whole {
+			t.note("part of the page, in a frame, could not be read")
+		}
+		if err == nil && r.Page == "" {
+			r.Text = api.FirstOf(t.wordless(), "the page shows no words")
+		}
 		return err
 	}
 	n, err := t.one(ctx, o.Pos[0])
@@ -240,69 +248,182 @@ func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	return err
 }
 
+// wordless says what to do with a page that is a file of another kind, such as a PDF.
+func (t *tab) wordless() string {
+	mime := t.kind()
+	switch kind, _, _ := strings.Cut(mime, "/"); {
+	case mime == "application/pdf":
+		return "the page is a PDF: `handwheel text` reads it, and `handwheel save page <file>` keeps it"
+	case slices.Contains([]string{"image", "video", "audio"}, kind):
+		return fmt.Sprintf("the page is a file (%q) and not a document; `handwheel save page <file>` keeps it", api.Clip(mime, 60))
+	}
+	return ""
+}
+
+// kind is what the page's server said it is.
+func (t *tab) kind() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for i := len(t.net) - 1; i >= 0; i-- {
+		if t.net[i].id != t.loader {
+			continue
+		}
+		for k, v := range t.net[i].got {
+			if strings.EqualFold(k, "content-type") {
+				v, _, _ = strings.Cut(strings.ToLower(v), ";")
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return ""
+}
+
 // words is the text of the page and of every frame in it that can be seen. Each is
 // read in a world of its own, which a page's script cannot reach to change the answer.
 // With heads, each frame's text comes under its address. whole is false when a frame
 // that is still there could not be read: then words missing are not words gone.
 func (t *tab) words(ctx context.Context, heads bool) (text string, whole bool, err error) {
+	docs, whole, err := t.documents(ctx)
+	if t.kind() == "application/pdf" { // whose viewer comes a moment after the page
+		for end := time.Now().Add(frameLimit); err == nil && time.Now().Before(end) && !slices.ContainsFunc(docs, func(d document) bool { return strings.HasPrefix(d.url, pdfViewer) }); docs, whole, err = t.documents(ctx) {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var out []string
+	all := ctx
+	for _, d := range docs {
+		ctx, cancel := all, func() {}
+		if !d.top {
+			ctx, cancel = context.WithTimeout(all, frameLimit)
+		}
+		defer cancel()
+		if strings.HasPrefix(d.url, pdfViewer) {
+			text, err := t.pdf(all, d)
+			if all.Err() != nil {
+				return "", false, all.Err()
+			}
+			if whole = whole && err == nil; text != "" {
+				out = append(out, text)
+			}
+			continue
+		}
+		var e evalReply
+		world, err := t.world(ctx, d)
+		if err == nil {
+			err = t.b.Call(ctx, d.sid, "Runtime.evaluate", map[string]any{"contextId": world, "returnByValue": true,
+				"expression": "document.body && innerWidth > 2 && innerHeight > 2 ? (" + deepText + ")(document.body) : ''"}, &e)
+		}
+		if err == nil && !d.top && e.ExceptionDetails != nil {
+			err = e.err() // a frame that threw was not read
+		}
+		if err != nil && (d.top || all.Err() != nil) {
+			return "", false, err
+		}
+		if err != nil {
+			whole = whole && vanished(err)
+			continue
+		}
+		var text string
+		if e.Result.Value != nil {
+			if err := json.Unmarshal(e.Result.Value, &text); err != nil {
+				return "", false, err
+			}
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			if !d.top && heads {
+				text = "frame " + api.Clip(d.url, 200) + "\n" + text
+			}
+			out = append(out, text)
+		}
+	}
+	return strings.Join(out, "\n\n"), whole, nil
+}
+
+// pdfViewer is the page the browser shows a PDF in.
+const pdfViewer = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/"
+
+// pdf is the text of a PDF, as the browser's viewer gives it to someone who selects it all.
+func (t *tab) pdf(ctx context.Context, d document) (string, error) {
+	c, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var r evalReply
+	err := t.b.Call(c, d.sid, "Runtime.evaluate", map[string]any{"returnByValue": true, "awaitPromise": true, "expression": `(async () => {
+  const doc = () => document.querySelector('pdf-viewer')?.pluginController_
+  for (let i = 0, was = ''; i < 60; i++) {
+    const p = doc()
+    try { // it throws until it has started
+      p.selectAll()
+      const now = (await p.getSelectedText())?.selectedText || ''
+      if (now && now === was) return now
+      was = now
+    } catch {}
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return ''
+})()`}, &r)
+	if err == nil {
+		err = r.err()
+	}
+	var text string
+	if err == nil && r.Result.Value != nil {
+		err = json.Unmarshal(r.Result.Value, &text)
+	}
+	return strings.ReplaceAll(text, "\r\n", "\n"), err
+}
+
+// frameLimit is how long one frame may take to answer. A stuck one, which may be an
+// advert, must not cost the page around it.
+const frameLimit = 2 * time.Second
+
+// document is the page, or a frame of it.
+type document struct {
+	sid, id, url string
+	top          bool
+}
+
+// documents lists the page and every frame in it, those of other sites included. whole is
+// false when part of the list could not be had.
+func (t *tab) documents(ctx context.Context) (list []document, whole bool, err error) {
 	whole = true
 	type tree struct {
 		Frame       struct{ ID, URL string }
 		ChildFrames []tree
 	}
-	var out []string
 	for i, sid := range t.sessions() {
 		var r struct{ FrameTree tree }
-		if err := t.b.Call(ctx, sid, "Page.getFrameTree", nil, &r); err != nil {
-			if i == 0 {
-				return "", false, err
+		c, cancel := ctx, func() {}
+		if i > 0 {
+			c, cancel = context.WithTimeout(ctx, frameLimit)
+		}
+		err := t.b.Call(c, sid, "Page.getFrameTree", nil, &r)
+		cancel()
+		if err != nil {
+			if i == 0 || ctx.Err() != nil {
+				return nil, false, err
 			}
 			whole = whole && vanished(err)
 			continue
 		}
-		var read func(f tree, top bool) error
-		read = func(f tree, top bool) error {
-			var w struct{ ExecutionContextID int }
-			var e evalReply
-			err := t.b.Call(ctx, sid, "Page.createIsolatedWorld", map[string]any{"frameId": f.Frame.ID, "worldName": "handwheel"}, &w)
-			if err == nil {
-				err = t.b.Call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "returnByValue": true,
-					"expression": "document.body && innerWidth > 2 && innerHeight > 2 ? (" + deepText + ")(document.body) : ''"}, &e)
-			}
-			if err == nil && !top && e.ExceptionDetails != nil {
-				err = e.err() // a frame that threw was not read
-			}
-			if err != nil && (top || ctx.Err() != nil) {
-				return err
-			}
-			if err != nil {
-				whole = whole && vanished(err)
-				return nil
-			}
-			var text string
-			if e.Result.Value != nil {
-				if err := json.Unmarshal(e.Result.Value, &text); err != nil {
-					return err
-				}
-			}
-			if text = strings.TrimSpace(text); text != "" {
-				if !top && heads {
-					text = "frame " + api.Clip(f.Frame.URL, 200) + "\n" + text
-				}
-				out = append(out, text)
-			}
+		var add func(f tree, top bool)
+		add = func(f tree, top bool) {
+			list = append(list, document{sid, f.Frame.ID, f.Frame.URL, top})
 			for _, c := range f.ChildFrames {
-				if err := read(c, false); err != nil {
-					return err
-				}
+				add(c, false)
 			}
-			return nil
 		}
-		if err := read(r.FrameTree, i == 0); err != nil {
-			return "", false, err
-		}
+		add(r.FrameTree, i == 0)
 	}
-	return strings.Join(out, "\n\n"), whole, nil
+	return list, whole, nil
+}
+
+// world is a place to run JavaScript in a document where its own scripts cannot reach.
+func (t *tab) world(ctx context.Context, d document) (int, error) {
+	var w struct{ ExecutionContextID int }
+	err := t.b.Call(ctx, d.sid, "Page.createIsolatedWorld", map[string]any{"frameId": d.id, "worldName": "handwheel"}, &w)
+	return w.ExecutionContextID, err
 }
 
 // vanished is whether a frame could not be read because it is no longer there.
@@ -325,7 +446,18 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			// Counted from the question, too: what the last action sets off may not have begun.
-			return !t.loading && len(t.inflight) == 0 && time.Since(t.quiet) > 500*time.Millisecond && time.Since(began) > 500*time.Millisecond, nil
+			if t.loading || time.Since(t.stirred) < 500*time.Millisecond || time.Since(began) < 500*time.Millisecond {
+				return false, nil
+			}
+			for _, since := range t.inflight { // what a page keeps open to hear of news never ends
+				if time.Since(since) < 5*time.Second {
+					return false, nil
+				}
+			}
+			if n := len(t.inflight); n > 0 {
+				t.tell("requests open for over 5 seconds (%d) were not waited for; `handwheel net --find pending` lists them", n)
+			}
+			return true, nil
 		}
 	case o.Has("url"):
 		what = "the address to contain " + o.Flag["url"]
@@ -344,7 +476,7 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 				}
 				return false, nil
 			}
-			has := strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.Flag["text"]), " "))
+			has := strings.Contains(strings.ToLower(fields(body)), strings.ToLower(fields(o.Flag["text"])))
 			return has != o.Has("gone") && (has || whole), nil // words in a frame not read are not gone
 		}
 	case len(o.Pos) == 1 && o.Has("count"):
@@ -371,11 +503,31 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 			if err := t.on(ctx, n, "function () { return 'value' in this && this.localName !== 'button' ? String(this.value) : this.innerText }", &v); err != nil {
 				return false, nil //nolint:nilerr // gone in between: asked again
 			}
-			return strings.Contains(strings.Join(strings.Fields(v), " "), strings.Join(strings.Fields(o.Flag["value"]), " ")), nil
+			return strings.Contains(fields(v), fields(o.Flag["value"])), nil
 		}
 	case len(o.Pos) == 1:
 		what = o.Pos[0]
 		ok = func() (bool, error) {
+			if !refForm.MatchString(o.Pos[0]) && !isRole(o.Pos[0]) {
+				inFrames := t.rested
+				if o.Has("gone") { // one like it in an advert's frame is not the one that should go
+					inFrames = func() bool { return t.framed(o.Pos[0]) }
+				}
+				at, _, whole, err := t.matching(ctx, o.Pos[0], inFrames())
+				if err == nil {
+					vis := false
+					for ; err == nil && !vis && len(at) > 0; at = at[1:] {
+						err = t.in(ctx, at[0], matches+"("+quoted(o.Pos[0])+").some((e) => e.checkVisibility({visibilityProperty: true}))", &vis)
+					}
+					if o.Has("gone") {
+						return !vis && whole, err
+					}
+					return vis, err
+				}
+				if !errors.As(err, new(*jsError)) {
+					return false, err
+				}
+			}
 			n, err := t.locate(ctx, o.Pos[0])
 			vis := false
 			if err == nil {
@@ -383,10 +535,6 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 			}
 			if x := (*api.Fail)(nil); errors.As(err, &x) && x.Many { // any of them will do, as nothing is done to it
 				vis, err = true, nil
-				if !roleForm.MatchString(o.Pos[0]) {
-					q, _ := json.Marshal(o.Pos[0])
-					err = t.eval(ctx, "[...document.querySelectorAll("+string(q)+")].some((e) => e.checkVisibility({visibilityProperty: true}))", &vis)
-				}
 			}
 			// A page that does not answer has not lost the element.
 			if errors.Is(err, errNone) || errors.Is(err, errGone) || ctx.Err() == nil && errors.As(err, new(*api.Fail)) && refForm.MatchString(o.Pos[0]) {
@@ -498,33 +646,14 @@ func doNet(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.R
 	reqs, gone := append([]*netReq{}, t.net...), t.netGone
 	t.mu.Unlock()
 	if len(o.Pos) == 1 {
-		n, err := strconv.Atoi(o.Pos[0])
-		if n -= gone; err != nil || n < 1 || n > len(reqs) {
-			return api.Failf(api.ExitUsage, "there is no request %s; `handwheel net` lists %d to %d", o.Pos[0], gone+1, gone+len(reqs))
-		}
-		q := reqs[n-1]
-		t.mu.Lock()
-		r.Text = strings.TrimSpace(fmt.Sprintf("%q %s %s", q.method, api.FirstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status)), sealed(q.tls, q.kex)))
-		t.mu.Unlock()
-		var b struct {
-			Body          string
-			Base64Encoded bool
-		}
-		for _, sid := range t.sessions() {
-			if err = t.b.Call(ctx, sid, "Network.getResponseBody", map[string]any{"requestId": reqs[n-1].id}, &b); err == nil {
-				break
-			}
-		}
+		q, err := t.numbered(o.Pos[0])
 		if err != nil {
-			r.Text += "; the browser kept no body"
-			return nil
+			return err
 		}
-		if b.Base64Encoded {
-			r.Text += fmt.Sprintf(", a binary body of about %d bytes", len(b.Body)*3/4)
-			return nil
-		}
-		r.Page = b.Body
-		return nil
+		return t.response(ctx, q, o.Has("full"), r)
+	}
+	if o.Has("full") {
+		return api.Failf(api.ExitUsage, "--full shows all of one request: `handwheel net <number> --full`")
 	}
 	var out []string
 	s.mu.Lock()
@@ -548,6 +677,9 @@ func doNet(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.R
 		if q.end > q.start {
 			ms = fmt.Sprintf(" %.0fms", (q.end-q.start)*1000)
 		}
+		if n := len(q.talk) + q.lost; n > 0 {
+			ms += fmt.Sprintf(" %d messages", n)
+		}
 		out = append(out, fmt.Sprintf("%d %s %s %s %s%s", gone+i+1, q.method, state, strings.ToLower(q.kind), api.Clip(q.url, 200), ms))
 	}
 	t.mu.Unlock()
@@ -557,6 +689,104 @@ func doNet(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.R
 	}
 	return nil
 }
+
+// response shows one request: what came back or, with full, what was sent as well.
+func (t *tab) response(ctx context.Context, q *netReq, full bool, r *api.Reply) error {
+	t.mu.Lock()
+	r.Text = strings.TrimSpace(fmt.Sprintf("%q %s %s", q.method, api.FirstOf(strings.TrimPrefix(q.err, "net::"), strconv.Itoa(q.status)), sealed(q.tls, q.kex)))
+	talk, lost, kind := strings.Join(q.talk, "\n"), q.lost, q.kind
+	var head []string
+	if full {
+		head = append(head, q.method+" "+q.url)
+		head = append(append(head, headers(q.sent)...), "")
+		if q.body != "" {
+			head = append(head, q.body, "")
+		}
+		head = append(head, strconv.Itoa(q.status))
+		head = append(append(head, headers(q.got)...), "")
+	}
+	t.mu.Unlock()
+	r.Page = strings.Join(head, "\n")
+	if lost > 0 {
+		r.Text += fmt.Sprintf("; %d older messages dropped", lost)
+	}
+	if talk != "" || kind == "WebSocket" || kind == "EventSource" {
+		r.Page = strings.TrimSpace(r.Page + "\n" + talk)
+		return nil
+	}
+	b, binary, err := t.body(ctx, q)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, errTheirs):
+		r.Text += "; " + err.Error()
+	case err != nil:
+		r.Text += "; the browser kept no body"
+	case binary:
+		r.Text += fmt.Sprintf(", a binary body of %d bytes; `handwheel save net:%s <file>` keeps it", len(b), t.number(q))
+	default:
+		r.Page = strings.TrimLeft(r.Page+"\n"+string(b), "\n")
+	}
+	return nil
+}
+
+// numbered is the request net lists under a number.
+func (t *tab) numbered(num string) (*netReq, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n, err := strconv.Atoi(num)
+	if n -= t.netGone; err != nil || n < 1 || n > len(t.net) {
+		return nil, api.Failf(api.ExitUsage, "there is no request %s; `handwheel net` lists %d to %d", api.Clip(num, 40), t.netGone+1, t.netGone+len(t.net))
+	}
+	return t.net[n-1], nil
+}
+
+func (t *tab) number(q *netReq) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strconv.Itoa(t.netGone + slices.Index(t.net, q) + 1)
+}
+
+var errTheirs = errors.New("its body is not given: a person was driving while it arrived")
+
+// body is what a request was answered with.
+func (t *tab) body(ctx context.Context, q *netReq) (b []byte, binary bool, err error) {
+	t.mu.Lock()
+	theirs := q.theirs
+	t.mu.Unlock()
+	if theirs {
+		return nil, false, errTheirs
+	}
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	t.until(c, func() bool { return t.inflight[q.id].IsZero() }) //nolint:errcheck // asked for whether or not all of it has come
+	var r struct {
+		Body          string
+		Base64Encoded bool
+	}
+	if err := t.b.Call(ctx, q.sid, "Network.getResponseBody", map[string]any{"requestId": q.id}, &r); err != nil {
+		return nil, false, err
+	}
+	if !r.Base64Encoded {
+		return []byte(r.Body), false, nil
+	}
+	b, err = base64.StdEncoding.DecodeString(r.Body)
+	return b, true, err
+}
+
+// headers are a message's headers a line each. What signs someone in is not repeated.
+func headers(h map[string]string) (out []string) {
+	for _, k := range slices.Sorted(maps.Keys(h)) {
+		v := api.Clip(h[k], 500)
+		if secretHeader.MatchString(k) {
+			v = "(kept back)"
+		}
+		out = append(out, strings.ToLower(k)+": "+v)
+	}
+	return out
+}
+
+var secretHeader = regexp.MustCompile(`(?i)cookie|auth|token|secret|session|csrf|xsrf|key|passw|jwt|credential|signature|assertion`)
 
 // sealed says how a response was protected on its way, and whether traffic
 // recorded today stays secret from a quantum computer built later.

@@ -67,6 +67,7 @@ The risk today is a recording: traffic captured now and decrypted years later.
 - **Any program on this machine can use a session's proxy** while the session is open, and reach what the session may reach. Chromium takes a proxy's password only by having every request stopped and asked about.
 - **`--deny` is a convenience, not a limit.** The list behind `ads` is short, and an advert served from the page's own host passes.
 - **With `--headed`, pages share your clipboard:** a Copy button in one replaces what you had copied. Without a window the browser has a clipboard of its own.
+  What an agent copies and pastes with `press` stays in its session, with or without a window.
 - **A program running as you, outside a sandbox,** can read the host's token from `~/.handwheel` and ask the keychain for the sign-in key, as it can read your browser's own files.
   If `handwheel install` was not run, or such a program undoes it, the next host also takes its settings from that program: `HANDWHEEL_ALLOW`, and `HANDWHEEL_OPEN`, which is given the console's key.
 - **An agent that controls your desktop or your everyday browser** can press the console's buttons.

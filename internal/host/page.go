@@ -189,6 +189,13 @@ func (t *tab) usable() bool {
 	return !t.loading || (!t.dom.IsZero() && time.Since(t.dom) > 1500*time.Millisecond)
 }
 
+// checking says whether the page is a check for robots in place of the one asked for.
+func (t *tab) checking() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.robots != "" && t.robots == t.loader
+}
+
 // bare is an address without the name and password it may carry.
 func bare(raw string) string {
 	if !strings.Contains(raw, "@") {
@@ -205,7 +212,7 @@ func bare(raw string) string {
 // botCheck recognises a page served in place of the one asked for.
 func botCheck(at string, headers map[string]string) bool {
 	for k, v := range headers {
-		if strings.EqualFold(k, "cf-mitigated") && v == "challenge" {
+		if strings.EqualFold(k, "cf-mitigated") && v == "challenge" || strings.EqualFold(k, "x-amzn-waf-action") {
 			return true
 		}
 	}
@@ -469,6 +476,29 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	s.mu.Unlock()
 	err = t.navigate(ctx, to)
 	t.mu.Lock()
+	accepted := t.status == http.StatusAccepted && t.robots != t.loader
+	t.mu.Unlock()
+	if accepted { // "accepted", and a page with a script and no words: the real one comes later
+		var blank bool
+		if t.apart(ctx, "!!document.scripts.length && !document.body?.innerText.trim()", &blank) == nil && blank {
+			t.mu.Lock()
+			if t.status == http.StatusAccepted {
+				t.robots = t.loader
+			}
+			t.mu.Unlock()
+		}
+	}
+	if t.checking() && ctx.Err() == nil { // most let a real browser through by themselves
+		c, cancel := context.WithTimeout(ctx, 6*time.Second)
+		if t.until(c, func() bool { return t.robots != t.loader && t.usable() }) == nil {
+			err = nil
+		}
+		cancel()
+	}
+	if t.checking() {
+		t.note("%s", "this is the site's check for robots, not the page you asked for; `handwheel wait` for what lies behind it, try `open <url> --headed`, or `handwheel ask` a person to pass it")
+	}
+	t.mu.Lock()
 	r.Text = ""
 	if t.status != 0 && t.status != 200 {
 		r.Text = fmt.Sprintf("HTTP %d", t.status)
@@ -486,6 +516,11 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 			if why != "" {
 				return api.Failf(api.ExitHost, "%q could not be reached: %s", u, why)
 			}
+		}
+	}
+	if err == nil {
+		if say := t.wordless(); say != "" {
+			t.note("%s", say)
 		}
 	}
 	if errors.Is(err, errPartial) {

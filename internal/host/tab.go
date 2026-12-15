@@ -43,12 +43,16 @@ type tab struct {
 	loaded   string    // the last loader whose load event fired
 	frame    string    // main frame id
 	status   int
+	within   map[string]bool // the selectors that named something in a frame
+	acted    time.Time       // when the last action ended
+	source   string          // the address the page came from, whole
+	robots   string          // the loader of a page that was a check for robots
 	refs     map[string]node
 	byNode   map[node]string
-	frames   map[string]string // out-of-process frame id -> CDP session
-	subs     map[string]bool   // in-process child frames, to tell whose download began
-	inflight map[string]bool
-	quiet    time.Time // when inflight last became empty
+	frames   map[string]string    // out-of-process frame id -> CDP session
+	subs     map[string]bool      // in-process child frames, to tell whose download began
+	inflight map[string]time.Time // since when each request has been open
+	stirred  time.Time            // when one last began or ended
 	console  []string
 	dropped  int // console lines no longer kept
 	net      []*netReq
@@ -61,6 +65,7 @@ type tab struct {
 	emu      emulation
 	dialog   *dialog              // open, and waiting for the person
 	drags    chan json.RawMessage // what the drag now under way carries
+	choosing *chooser             // the file chooser the last action opened
 	mocks    []mock
 	sheets   map[string]sheet // style sheets, while css asks about them
 	checked  string           // the loader whose check for people has been named
@@ -68,12 +73,32 @@ type tab struct {
 	was      []string         // the lines of the last whole snapshot, for --changed
 }
 
+// chooser is a page's request for files.
+type chooser struct {
+	node node // the field that gets them, or none if the page used no field
+	many bool
+}
+
 type netReq struct {
-	id, method, url, kind, err string
-	status                     int
-	start, end                 float64
-	saved                      bool   // it became a download
-	tls, kex                   string // as the browser negotiated them
+	id, sid, method, url, kind, err string
+	status                          int
+	start, end                      float64
+	saved                           bool              // it became a download
+	tls, kex                        string            // as the browser negotiated them
+	sent, got                       map[string]string // headers
+	theirs                          bool              // it was still arriving when the person took the wheel
+	body                            string            // what a form or a script sent
+	talk                            []string          // messages of a socket or a stream, ">" sent and "<" received
+	lost, had                       int               // messages no longer kept, and how many there were when the person took the wheel
+}
+
+// said keeps a message of a socket. A page can exchange thousands a second.
+func (q *netReq) said(way, words string) {
+	const most = 200
+	if q.talk = append(q.talk, way+" "+api.Clip(fields(words), 2000)); len(q.talk) > most {
+		q.lost += len(q.talk) - most
+		q.talk = q.talk[len(q.talk)-most:]
+	}
 }
 
 const keep = 500 // console lines and requests kept per tab
@@ -221,12 +246,16 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		Canceled                                     bool
 		Timestamp                                    float64
 		Request                                      struct {
-			URL, Method string
-			Headers     map[string]string
+			URL, Method, PostData string
+			Headers               map[string]string
 		}
-		Data     json.RawMessage
-		Response struct {
+		Data          json.RawMessage
+		Mode          string
+		BackendNodeID int64
+		Response      struct {
 			URL             string
+			Opcode          int
+			PayloadData     string
 			Status          int
 			Headers         map[string]string
 			SecurityDetails struct{ Protocol, KeyExchange, KeyExchangeGroup string }
@@ -259,6 +288,7 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		if p.FrameID == t.frame && sid == t.sid && p.NavigationType != "sameDocument" {
 			t.navs++
 			t.loading, t.dom, t.coming = true, time.Time{}, p.LoaderID
+			t.status = 0 // a page brought back whole is not asked for, and has none
 		}
 	case "Page.frameNavigated":
 		if p.Frame.ParentID != "" || sid != t.sid {
@@ -267,12 +297,13 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		t.frame, t.loader, t.url, t.crashed = p.Frame.ID, p.Frame.LoaderID, bare(api.FirstOf(p.Frame.UnreachableURL, p.Frame.URL)), false
 		// nextRef keeps counting: a ref from the last page must fail here, never
 		// name a different element that happened to get the same number.
+		t.source, t.within = p.Frame.URL, map[string]bool{}
 		t.refs, t.byNode = map[string]node{}, map[node]string{}
 		t.was, t.subs = nil, map[string]bool{}
 		if len(t.console) > 0 {
 			t.log("--- " + api.Clip(t.url, 200))
 		}
-		t.inflight, t.quiet = map[string]bool{}, time.Now()
+		t.inflight, t.stirred = map[string]time.Time{}, time.Now()
 		if p.Type == "BackForwardCacheRestore" { // a page brought back whole loads nothing
 			t.loading = false
 		}
@@ -342,10 +373,11 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 	case "Runtime.exceptionThrown":
 		t.log("exception: " + api.Clip(api.FirstOf(p.ExceptionDetails.Exception.Description, p.ExceptionDetails.Text), 2000))
 	case "Network.requestWillBeSent":
-		if strings.HasPrefix(p.Request.URL, "data:") {
+		if strings.HasPrefix(p.Request.URL, "data:") || strings.HasPrefix(p.Request.URL, "chrome") { // the browser's own, as its PDF viewer is
 			return
 		}
-		t.inflight[p.RequestID] = true
+		t.stirred = time.Now()
+		t.inflight[p.RequestID] = t.stirred
 		if p.Type == "Document" && p.LoaderID == p.RequestID && sid == t.sid {
 			t.asking = p.Request.URL
 		}
@@ -358,27 +390,46 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 		if r := t.request(p.RequestID); r != nil && p.RedirectResponse != nil { // it goes on under the same number
 			r.status, r.end = p.RedirectResponse.Status, p.Timestamp
 		}
-		t.net = append(t.net, &netReq{id: p.RequestID, method: p.Request.Method, url: netURL(p.Request.URL), kind: p.Type, start: p.Timestamp})
-		if len(t.net) > keep {
-			t.netGone += len(t.net) - keep
-			t.net = t.net[len(t.net)-keep:]
+		t.requested(&netReq{id: p.RequestID, sid: sid, method: p.Request.Method, url: netURL(p.Request.URL), kind: p.Type, start: p.Timestamp, sent: p.Request.Headers, body: api.Clip(p.Request.PostData, 100_000)})
+	case "Network.webSocketCreated":
+		t.requested(&netReq{id: p.RequestID, sid: sid, method: "GET", url: netURL(p.URL), kind: "WebSocket"})
+	case "Network.webSocketHandshakeResponseReceived":
+		if r := t.request(p.RequestID); r != nil {
+			r.status, r.got = p.Response.Status, p.Response.Headers
+		}
+	case "Network.webSocketFrameSent", "Network.webSocketFrameReceived":
+		if r := t.request(p.RequestID); r != nil {
+			words := p.Response.PayloadData
+			if p.Response.Opcode != 1 {
+				words = fmt.Sprintf("(binary, about %d bytes)", len(words)*3/4)
+			}
+			r.said(map[bool]string{true: ">", false: "<"}[method == "Network.webSocketFrameSent"], words)
+		}
+	case "Network.eventSourceMessageReceived":
+		if r := t.request(p.RequestID); r != nil {
+			var words string
+			json.Unmarshal(p.Data, &words) //nolint:errcheck // always a string
+			r.said("<", words)
+		}
+	case "Page.fileChooserOpened":
+		t.choosing = &chooser{many: p.Mode == "selectMultiple"}
+		if p.BackendNodeID != 0 {
+			t.choosing.node = node{sid, p.BackendNodeID}
 		}
 	case "Network.responseReceived":
 		if p.Type == "Document" && p.LoaderID == p.RequestID && sid == t.sid {
 			t.status = p.Response.Status
 			if botCheck(p.Response.URL, p.Response.Headers) {
-				t.tell("%s", "this is the site's check for robots, not the page you asked for; try `open <url> --headed`, or `handwheel ask` a person to pass it")
+				t.robots = p.LoaderID
 			}
 		}
 		if r := t.request(p.RequestID); r != nil {
-			r.status, r.kind = p.Response.Status, p.Type
+			r.status, r.kind, r.got = p.Response.Status, p.Type, p.Response.Headers
 			r.tls, r.kex = p.Response.SecurityDetails.Protocol, api.FirstOf(p.Response.SecurityDetails.KeyExchangeGroup, p.Response.SecurityDetails.KeyExchange)
 		}
 	case "Network.loadingFinished", "Network.loadingFailed":
 		delete(t.inflight, p.RequestID)
-		if len(t.inflight) == 0 {
-			t.quiet = time.Now()
-		}
+		t.stirred = time.Now()
 		if r := t.request(p.RequestID); r != nil {
 			r.end, r.err = p.Timestamp, p.ErrorText
 		}
@@ -410,6 +461,9 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 func (t *tab) drop() {
 	t.console = t.console[:min(len(t.console), max(0, t.had[0]-t.dropped))]
 	t.net = t.net[:min(len(t.net), max(0, t.had[1]-t.netGone))]
+	for _, q := range t.net {
+		q.talk = q.talk[:min(len(q.talk), max(0, q.had-q.lost))]
+	}
 	t.notes = nil
 }
 
@@ -427,7 +481,7 @@ func (t *tab) waiting() string {
 	defer t.mu.Unlock()
 	var out []string
 	for i := len(t.net) - 1; i >= 0 && len(out) < 3; i-- {
-		if q := t.net[i]; t.inflight[q.id] {
+		if q := t.net[i]; !t.inflight[q.id].IsZero() {
 			out = append(out, strconv.Quote(api.Clip(q.url, 100)))
 		}
 	}
@@ -439,6 +493,15 @@ func (t *tab) waiting() string {
 
 // netURL is an address as the list of requests keeps it. A page can make one of megabytes.
 func netURL(raw string) string { return api.Clip(bare(raw), 2000) }
+
+// requested adds a request to the list, under t.mu.
+func (t *tab) requested(q *netReq) {
+	t.net = append(t.net, q)
+	if len(t.net) > keep {
+		t.netGone += len(t.net) - keep
+		t.net = t.net[len(t.net)-keep:]
+	}
+}
 
 func (t *tab) request(id string) *netReq {
 	for i := len(t.net) - 1; i >= 0; i-- {

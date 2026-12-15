@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/Abhijeet34/handwheel/internal/api"
 )
@@ -25,6 +28,18 @@ type axNode struct {
 	}
 	ChildIDs         []string
 	BackendDOMNodeID int64
+	IgnoredReasons   []struct{ Name string }
+}
+
+// hidden says whether it is out of everyone's reach, as what lies behind an open dialog is,
+// and not merely without meaning of its own.
+func (n *axNode) hidden() bool {
+	for _, r := range n.IgnoredReasons {
+		if !slices.Contains([]string{"uninteresting", "emptyAlt", "presentationalRole", "labelFor", "labelContainer", "staticTextUsedAsNameFor", "probablyPresentational"}, r.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v axValue) raw() string {
@@ -36,8 +51,17 @@ func (v axValue) raw() string {
 
 func (v axValue) str() string { return fields(v.raw()) }
 
-// fields is a text with each run of space as one.
-func fields(s string) string { return strings.Join(strings.Fields(s), " ") }
+// fields is a text with each run of space as one, and without the pictures an icon font
+// draws with characters that mean nothing outside it.
+func fields(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Co, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
 
 func (n *axNode) prop(name string) string {
 	for _, p := range n.Properties {
@@ -50,7 +74,7 @@ func (n *axNode) prop(name string) string {
 
 // Roles an agent acts on. Only these get a ref: a ref on every paragraph costs
 // tokens and names nothing worth clicking.
-var actable = words("button link textbox searchbox combobox checkbox radio switch slider spinbutton menuitem menuitemcheckbox menuitemradio option tab treeitem listbox DisclosureTriangle ColorWell Date DateTime InputTime PopUpButton")
+var actable = words("button link clickable textbox searchbox combobox checkbox radio switch slider spinbutton menuitem menuitemcheckbox menuitemradio option tab treeitem listbox DisclosureTriangle ColorWell Date DateTime InputTime PopUpButton")
 
 // Roles that carry no meaning of their own; their children take their place.
 var plain = words("generic none presentation InlineTextBox LineBreak paragraph RootWebArea WebArea LayoutTable LayoutTableRow LayoutTableCell StaticText Legend LabelText Section Abbr strong emphasis superscript subscript time mark code MenuListPopup")
@@ -58,7 +82,7 @@ var plain = words("generic none presentation InlineTextBox LineBreak paragraph R
 // named are the roles a target may use though they take no ref, as it spells them.
 var named = func() map[string]string {
 	m := map[string]string{"StaticText": "text", "image": "img"}
-	for r := range words("heading region group article navigation main complementary form dialog alertdialog alert status table list figure banner contentinfo search tabpanel toolbar menu") {
+	for r := range words("heading region group article navigation main complementary form dialog alertdialog alert status table list figure banner contentinfo search tabpanel toolbar menu grid treegrid") {
 		m[r] = r
 	}
 	return m
@@ -84,6 +108,9 @@ type found struct {
 
 type snapper struct {
 	t     *tab
+	press map[node]string // how the page calls what a click does something to, though its role does not say so
+	asked map[string]bool // the processes press has been filled from
+	holds map[*axNode]bool
 	ctx   context.Context
 	lines []line
 	only  bool // actable elements alone
@@ -95,7 +122,16 @@ type snapper struct {
 // snapshot renders the accessibility tree as indented text. With a root it
 // renders that element's subtree alone.
 func (t *tab) snapshot(ctx context.Context, root *node, only, urls bool) (string, []found, error) {
-	s := &snapper{t: t, ctx: ctx, only: only, urls: urls}
+	return t.draw(&snapper{t: t, ctx: ctx, only: only, urls: urls, press: map[node]string{}, asked: map[string]bool{}}, root)
+}
+
+// roles is the part of a snapshot that names things, for finding one.
+func (t *tab) roles(ctx context.Context) ([]found, error) {
+	_, all, err := t.draw(&snapper{t: t, ctx: ctx, only: true}, nil)
+	return all, err
+}
+
+func (t *tab) draw(s *snapper, root *node) (string, []found, error) {
 	sid := t.sid
 	if root != nil {
 		sid = root.sid
@@ -123,6 +159,8 @@ func (s *snapper) frame(sid, frameID string, root *node, depth int) error {
 	if len(r.Nodes) == 0 {
 		return nil
 	}
+	s.clickable(sid)
+	s.holds = map[*axNode]bool{}
 	byID := make(map[string]*axNode, len(r.Nodes))
 	start := r.Nodes[0]
 	for _, n := range r.Nodes {
@@ -165,6 +203,160 @@ func (s *snapper) frame(sid, frameID string, root *node, depth int) error {
 	}
 	s.walk(sid, byID, start, depth, "")
 	return nil
+}
+
+// clickable notes the elements of a process that a script listens to for clicks, or that
+// show a hand under the mouse, which is how a page says so of an element with no role.
+func (s *snapper) clickable(sid string) {
+	if s.asked == nil || s.asked[sid] {
+		return
+	}
+	s.asked[sid] = true
+	var r struct {
+		Documents []struct {
+			Nodes struct {
+				ParentIndex, NodeType, NodeName []int
+				BackendNodeID                   []int64
+				Attributes                      [][]int
+				IsClickable                     struct{ Index []int }
+			}
+			Layout struct {
+				NodeIndex []int
+				Styles    [][]int
+				Bounds    [][]float64
+			}
+		}
+		Strings []string
+	}
+	if s.t.b.Call(s.ctx, sid, "DOMSnapshot.captureSnapshot", map[string]any{"computedStyles": []string{"cursor"}}, &r) != nil {
+		return // the roles still say most of it
+	}
+	for _, d := range r.Documents {
+		n := d.Nodes
+		hand, size := map[int]bool{}, map[int][]float64{}
+		for i, at := range d.Layout.NodeIndex {
+			size[at] = d.Layout.Bounds[i]
+			if st := d.Layout.Styles[i]; len(st) > 0 && st[0] >= 0 && r.Strings[st[0]] == "pointer" {
+				hand[at] = true
+			}
+		}
+		maybe := map[int]bool{}
+		for _, i := range n.IsClickable.Index {
+			maybe[i] = true
+		}
+		for i := range hand {
+			if !hand[n.ParentIndex[i]] { // its children have the hand from it
+				maybe[i] = true
+			}
+		}
+		for i := range maybe {
+			b, drawn := size[i]
+			if !drawn || len(b) < 4 || b[2] < 2 || b[3] < 2 || n.NodeType[i] != 1 || slices.Contains([]string{"HTML", "BODY", "LABEL"}, r.Strings[n.NodeName[i]]) {
+				continue
+			}
+			labels := false // a click there is the field's, which has a line of its own
+			for p := n.ParentIndex[i]; p >= 0 && !labels; p = n.ParentIndex[p] {
+				labels = r.Strings[n.NodeName[p]] == "LABEL"
+			}
+			if labels {
+				continue
+			}
+			// What has no words is worth a line if it is the size of an icon and the page has
+			// some name for it.
+			name := ""
+			if a := n.Attributes[i]; max(b[2], b[3]) <= 64 {
+				best := len(callings)
+				for j := 0; j+1 < len(a); j += 2 {
+					k := slices.Index(callings, r.Strings[a[j]])
+					if k < 0 || k >= best || a[j+1] < 0 {
+						continue
+					}
+					v := fields(r.Strings[a[j+1]])
+					if callings[k] == "class" { // most are made by a machine, and one in words is worth having
+						best := ""
+						for _, c := range strings.Fields(v) {
+							if readable.MatchString(c) && len(c) > len(best) {
+								best = c
+							}
+						}
+						v = best
+					}
+					if v != "" {
+						best, name = k, fmt.Sprintf("%s=%q", callings[k], api.Clip(v, 40))
+					}
+				}
+			}
+			s.press[node{sid, n.BackendNodeID[i]}] = name
+		}
+	}
+}
+
+// callings are the attributes that may say what an element with no words is, best first.
+var callings = []string{"title", "data-testid", "id", "class"}
+
+var readable = regexp.MustCompile(`^[a-zA-Z]{3,}([-_]+[a-zA-Z]+)*$`)
+
+// inside says whether something an agent can act on, or may click, is under n.
+func (s *snapper) inside(sid string, byID map[string]*axNode, n *axNode) bool {
+	if v, ok := s.holds[n]; ok {
+		return v
+	}
+	v := false
+	for _, id := range n.ChildIDs {
+		c := byID[id]
+		if c == nil {
+			continue
+		}
+		_, press := s.press[node{sid, c.BackendDOMNodeID}]
+		if press || !c.Ignored && (actable[c.Role.str()] || c.prop("focusable") == "true" || c.Role.str() == "Iframe") || s.inside(sid, byID, c) {
+			v = true
+			break
+		}
+	}
+	s.holds[n] = v
+	return v
+}
+
+// blocks weighs what is under n: a card may have a heading and some lines.
+func blocks(byID map[string]*axNode, n *axNode) int {
+	sum := 0
+	for _, id := range n.ChildIDs {
+		c := byID[id]
+		if c == nil {
+			continue
+		}
+		if !c.Ignored {
+			switch c.Role.str() {
+			case "heading":
+				sum += 2
+			case "paragraph":
+				sum++
+			case "table", "grid", "list", "form", "article", "main", "navigation":
+				return 9
+			}
+		}
+		sum += blocks(byID, c)
+	}
+	return sum
+}
+
+// saying is all the text under n.
+func saying(byID map[string]*axNode, n *axNode) string {
+	var b strings.Builder
+	var add func(n *axNode)
+	add = func(n *axNode) {
+		if !n.Ignored && (n.Role.str() == "StaticText" || n.Role.str() == "image") {
+			b.WriteString(n.Name.raw() + " ")
+			return
+		}
+		for _, id := range n.ChildIDs {
+			if c := byID[id]; c != nil {
+				add(c)
+			}
+		}
+	}
+	add(n)
+	return fields(b.String())
 }
 
 func joined(run []*axNode) string {
@@ -261,6 +453,34 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 	if role == "ListMarker" {
 		return
 	}
+	at := node{sid, n.BackendDOMNodeID}
+	called, press := s.press[at]
+	lone := plain[role] && n.prop("focusable") == "true" && n.prop("editable") == "" && role != "RootWebArea" && n.Name.str() == "" // a suggestion in a list, say
+	if press && blocks(byID, n) > 3 {
+		press = false // a part of the page with its own headings and paragraphs, and not a control
+	}
+	press = (press && n.prop("focusable") != "true" || lone) && !n.hidden() && !actable[role] && !s.inside(sid, byID, n)
+	if press && role != "row" {
+		words := saying(byID, n)
+		if len(words) > 300 || words == "" && called == "" || words != "" && strings.Contains(said, words) { // a region that listens, or a part of the control around it
+			press = false
+		} else {
+			if n.Ignored || plain[role] || role == "listitem" || role == "SvgRoot" || role == "" {
+				role = "clickable"
+			}
+			if words != "" {
+				role += " " + strconv.Quote(words)
+			}
+			ref := " [" + s.t.ref(at) + "]"
+			if words == "" {
+				ref += " " + called
+			}
+			s.line(depth, role+ref)
+			s.found = append(s.found, found{at, "clickable", words})
+			s.lines[len(s.lines)-1].said = words
+			return
+		}
+	}
 	if n.Ignored || (plain[role] && n.prop("focusable") != "true") {
 		kids(depth, said)
 		return
@@ -278,7 +498,10 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 	if role == "row" || role == "cell" || role == "gridcell" || role == "list" || role == "listitem" || role == "rowgroup" {
 		// Their names are their contents, which follow.
 		if cells, ok := s.flatRow(byID, n, role); ok {
-			if !s.only {
+			if press {
+				cells += " [" + s.t.ref(at) + "]"
+			}
+			if !s.only || press {
 				s.line(depth, cells)
 			}
 			return
@@ -311,7 +534,10 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 	if u := n.prop("url"); u != "" && role == "link" && (s.urls || n.Name.str() == "") {
 		b.WriteString(" -> " + api.Clip(u, 200))
 	}
-	if h := map[string]string{"Date": "yyyy-mm-dd", "InputTime": "hh:mm"}[role]; h != "" {
+	if h := map[string]string{"Date": "yyyy-mm-dd", "InputTime": "hh:mm", "DateTime": "yyyy-mm-ddThh:mm"}[role]; h != "" {
+		if role == "DateTime" && len(n.ChildIDs) > 0 && parts(byID, n) < 4 { // the browser gives a month and a week this role too
+			h = "yyyy-mm, or yyyy-Www if it takes a week"
+		}
 		b.WriteString(" fill as " + h)
 	}
 	if !s.only || act {
@@ -328,13 +554,27 @@ func (s *snapper) walk(sid string, byID map[string]*axNode, n *axNode, depth int
 		s.child(sid, n, depth, len(s.lines)-1)
 		return
 	}
-	if role == "Date" || role == "InputTime" {
+	if role == "Date" || role == "InputTime" || role == "DateTime" {
 		return // its day, month and year are parts of one value
 	}
 	if name != "" {
 		said = name
 	}
 	kids(depth, said)
+}
+
+// parts counts the pieces a date is typed in.
+func parts(byID map[string]*axNode, n *axNode) int {
+	sum := 0
+	for _, id := range n.ChildIDs {
+		if c := byID[id]; c != nil {
+			if c.Role.str() == "spinbutton" {
+				sum++
+			}
+			sum += parts(byID, c)
+		}
+	}
+	return sum
 }
 
 // flatRow puts a table row of plain text on one line.
@@ -428,8 +668,9 @@ func (t *tab) ref(n node) string {
 }
 
 var (
-	refForm  = regexp.MustCompile(`^e\d+$`)
-	roleForm = regexp.MustCompile(`^([A-Za-z]+):([^:].*)$`)
+	refForm = regexp.MustCompile(`^e\d+$`)
+	// The help writes this form as role:name, and an agent has typed the first word as it stands: role:button:Save.
+	roleForm = regexp.MustCompile(`^(?:role:)?([A-Za-z]+):([^:].*)$`)
 )
 
 // locate finds the one element a target names: a ref from a snapshot, role:name,
@@ -446,7 +687,14 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 		return n, nil
 	}
 	if m := roleForm.FindStringSubmatch(target); m != nil && targetable(m[1]) {
-		_, all, err := t.snapshot(ctx, nil, true, false)
+		find := t.roles
+		if m[1] == "clickable" { // which is this tool's own word, and no role the page gave
+			find = func(ctx context.Context) ([]found, error) {
+				_, all, err := t.snapshot(ctx, nil, true, false)
+				return all, err
+			}
+		}
+		all, err := find(ctx)
 		if err != nil {
 			return node{}, err
 		}
@@ -488,9 +736,8 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 		}
 		return node{}, ambiguous(target, len(exact), refs)
 	}
-	q, _ := json.Marshal(target)
-	var count int
-	if err := t.eval(ctx, "document.querySelectorAll("+string(q)+").length", &count); err != nil {
+	at, count, _, err := t.matching(ctx, target, t.rested())
+	if err != nil {
 		if errors.As(err, new(*jsError)) {
 			if m := roleForm.FindStringSubmatch(target); m != nil {
 				return node{}, api.Failf(api.ExitUsage, "%s is not a role a target may use, and %q is no CSS selector; use a ref, text:<words>, or a role such as button, link, textbox, checkbox, combobox or heading: button:Save", m[1], target)
@@ -504,18 +751,20 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 	}
 	if count > 1 {
 		var refs []string
-		for i := range min(count, 8) {
-			n, err := t.pick(ctx, string(q), i)
-			if err != nil {
-				break
+		for _, w := range at {
+			for i := 0; i < w.hits && len(refs) < 8; i++ {
+				n, err := t.pick(ctx, w, target, i)
+				if err != nil {
+					break
+				}
+				var said string
+				t.on(ctx, n, "function () { return (this.innerText || (this.type === 'password' ? '' : this.value) || '').trim().slice(0, 60) }", &said) //nolint:errcheck // a ref without its words still serves
+				refs = append(refs, fmt.Sprintf("%s %q", t.ref(n), api.Clip(said, 60)))
 			}
-			var said string
-			t.on(ctx, n, "function () { return (this.innerText || (this.type === 'password' ? '' : this.value) || '').trim().slice(0, 60) }", &said) //nolint:errcheck // a ref without its words still serves
-			refs = append(refs, fmt.Sprintf("%s %q", t.ref(n), api.Clip(said, 60)))
 		}
 		return node{}, ambiguous(target, count, refs)
 	}
-	return t.pick(ctx, string(q), 0)
+	return t.pick(ctx, at[0], target, 0)
 }
 
 // count is how many elements a target names, as locate would find them.
@@ -544,18 +793,128 @@ func ambiguous(target string, n int, refs []string) error {
 	return &api.Fail{Many: true, N: n, Code: api.ExitUsage, Msg: fmt.Sprintf("%s matches %d elements: %s", target, n, strings.Join(refs, ", "))}
 }
 
-// pick is the i-th element a quoted selector matches.
-func (t *tab) pick(ctx context.Context, q string, i int) (node, error) {
+// matches is what a selector finds in one document: in the page itself or, when that has
+// none, in the shadow trees its components draw.
+const matches = `((q) => {
+  const all = [...document.querySelectorAll(q)]
+  const look = (root) => { for (const e of root.querySelectorAll('*')) if (e.shadowRoot) { all.push(...e.shadowRoot.querySelectorAll(q)); look(e.shadowRoot) } }
+  if (!all.length) look(document)
+  return all
+})`
+
+// place is a document a selector was looked for in. world is 0 for the page's own.
+type place struct {
+	sid         string
+	world, hits int
+}
+
+// matching finds where a selector matches, and how often: in the page or, when that has
+// none, in its frames if they are asked about. The page comes first, so that what an advert
+// holds never makes a selector of the page ambiguous. whole is false when a frame could not
+// be asked: then nothing found is not nothing there.
+func (t *tab) matching(ctx context.Context, selector string, inFrames bool) (at []place, count int, whole bool, err error) {
+	top := place{sid: t.sid}
+	if err := t.in(ctx, top, matches+"("+quoted(selector)+").length", &top.hits); err != nil || top.hits > 0 {
+		return []place{top}, top.hits, true, err
+	}
+	if !inFrames {
+		return nil, 0, true, nil
+	}
+	frames, whole, err := t.documents(ctx)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	for _, f := range frames {
+		if f.top {
+			continue
+		}
+		w := place{sid: f.sid}
+		c, cancel := context.WithTimeout(ctx, frameLimit)
+		defer cancel()
+		w.world, err = t.world(c, f)
+		if err == nil {
+			err = t.in(c, w, matches+"("+quoted(selector)+").length", &w.hits)
+		}
+		if err != nil { // it left, or is stuck: the others are still worth a look
+			whole = whole && vanished(err)
+			continue
+		}
+		if w.hits > 0 {
+			at, count = append(at, w), count+w.hits
+		}
+	}
+	if count > 0 {
+		t.mu.Lock()
+		if len(t.within) < 1000 {
+			t.within[selector] = true
+		}
+		t.mu.Unlock()
+	}
+	return at, count, whole, ctx.Err()
+}
+
+// framed says whether a selector has named something in a frame of this page before.
+func (t *tab) framed(selector string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.within[selector]
+}
+
+// rested says whether the page has had its time to put up what a selector asks for, so that
+// a frame's element of the same name may be meant. It has when nothing has happened on it
+// for 2 seconds, or the command has waited that long.
+func (t *tab) rested() bool {
+	const enough = 2 * time.Second
+	t.s.mu.Lock()
+	began := t.s.last
+	t.s.mu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.usable() {
+		return false
+	}
+	return time.Since(began) > enough || time.Since(t.stirred) > enough && time.Since(t.dom) > enough && time.Since(t.acted) > enough
+}
+
+// in runs JavaScript in one document.
+func (t *tab) in(ctx context.Context, w place, expr string, out any) error {
+	p := map[string]any{"expression": expr, "returnByValue": true}
+	if w.world != 0 {
+		p["contextId"] = w.world
+	}
 	var r evalReply
-	if err := t.call(ctx, "Runtime.evaluate", map[string]any{"expression": fmt.Sprintf("document.querySelectorAll(%s)[%d]", q, i), "objectGroup": "hw"}, &r); err != nil {
+	err := t.b.Call(ctx, w.sid, "Runtime.evaluate", p, &r)
+	if err == nil {
+		err = r.err()
+	}
+	if err != nil || r.Result.Value == nil {
+		return err
+	}
+	return json.Unmarshal(r.Result.Value, out)
+}
+
+// pick is the i-th element a selector matches in a document.
+func (t *tab) pick(ctx context.Context, w place, selector string, i int) (node, error) {
+	p := map[string]any{"expression": fmt.Sprintf("%s(%s)[%d]", matches, quoted(selector), i), "objectGroup": "hw"}
+	if w.world != 0 {
+		p["contextId"] = w.world
+	}
+	var r evalReply
+	if err := t.b.Call(ctx, w.sid, "Runtime.evaluate", p, &r); err != nil {
 		return node{}, err
 	}
 	var d struct{ Node struct{ BackendNodeID int64 } }
 	if r.Result.ObjectID == "" {
 		return node{}, errNone
 	}
-	if err := t.call(ctx, "DOM.describeNode", map[string]any{"objectId": r.Result.ObjectID}, &d); err != nil {
+	if err := t.b.Call(ctx, w.sid, "DOM.describeNode", map[string]any{"objectId": r.Result.ObjectID}, &d); err != nil {
 		return node{}, errNone
 	}
-	return node{t.sid, d.Node.BackendNodeID}, nil
+	return node{w.sid, d.Node.BackendNodeID}, nil
+}
+
+// isRole says whether a target is a role and a name.
+func isRole(target string) bool {
+	m := roleForm.FindStringSubmatch(target)
+	return m != nil && targetable(m[1])
 }

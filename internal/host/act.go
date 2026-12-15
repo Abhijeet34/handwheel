@@ -27,9 +27,15 @@ var errNone = errors.New("nothing matches")
 
 // probe reports, in the element's own frame, whether a click at its centre would
 // land on it: rendered, enabled, in view, and not covered.
-const probe = `function () {
+const probe = `function (first, fill) {
   const el = this.nodeType === 1 ? this : this.parentElement
   if (!el || !el.isConnected) return { gone: true }
+  if (fill && el.localName === 'select' && !el.matches(':disabled')) {
+    const r = el.getBoundingClientRect()
+    if (r.width > 1 && r.height > 1 && getComputedStyle(el).opacity !== '0') el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    const b = el.getBoundingClientRect(), top = el.getRootNode().elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+    return { list: true, under: top !== el || getComputedStyle(el).opacity === '0' }
+  }
   if (el.localName === 'option' && el.closest('select') && !el.getClientRects().length) return { option: true }
   const rects = () => [...el.getClientRects()]
   let list = rects(), i = list.findIndex(r => r.width > 1 && r.height > 1)
@@ -51,11 +57,23 @@ const probe = `function () {
       }
     }
   }
-  let hit = document.elementFromPoint(x, y)
-  while (hit && hit.shadowRoot) { const h = hit.shadowRoot.elementFromPoint(x, y); if (!h || h === hit) break; hit = h }
-  for (let n = hit; n; n = n.parentNode || n.host) if (n === el) return { i, framed: parent !== self }
-  const label = hit && hit.closest && hit.closest('label')
-  if (label && label.control === el) return { i, framed: parent !== self }
+  let hit
+  const around = [] // the shadow trees it is in: a closed one does not show from outside
+  for (let r = el.getRootNode(); r.host; r = r.host.getRootNode()) around.push(r)
+  const open = () => {
+    hit = document.elementFromPoint(x, y)
+    for (let r; hit && (r = hit.shadowRoot || around.find((s) => s.host === hit));) { const h = r.elementFromPoint(x, y); if (!h || h === hit) break; hit = h }
+    for (let n = hit; n; n = n.parentNode || n.host) if (n === el) return true
+    const label = hit && hit.closest && hit.closest('label')
+    return !!label && label.control === el
+  }
+  if (open()) return { i, framed: parent !== self }
+  // A bar that stays put as the page scrolls covers it here and not elsewhere.
+  if (first) for (const block of ['center', 'end', 'start']) {
+    el.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' })
+    list = rects(); [x, y] = mid(list[i] || list[0])
+    if (open()) return { i, framed: parent !== self }
+  }
   if (!hit) return { wait: 'it is outside the visible page' }
   const c = typeof hit.className === 'string' && hit.className.trim() ? '.' + hit.className.trim().split(/\s+/)[0].slice(0, 40) : ''
   return { wait: 'it is covered by <' + hit.localName + (hit.id ? '#' + hit.id : c) + '>' }
@@ -65,9 +83,16 @@ type point struct{ x, y float64 }
 
 // aim waits until target is one element that can take a click, and returns where.
 func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
+	return t.aimed(ctx, target, false)
+}
+
+// aimed is aim, for a click or to fill a field. A list is filled without a click, so one
+// that a page hides under a prettier copy of it will do.
+func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point, error) {
 	var why error
+	var moving time.Time // since when it has been seen to move
 	var last point
-	still := false
+	still, first := false, true
 	if pointForm.MatchString(target) {
 		return t.spot(ctx, target)
 	}
@@ -84,11 +109,20 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 				Wait   string
 				Gone   bool
 				Option bool
+				List   bool
+				Under  bool
 				Framed bool
 			}
-			err = t.on(ctx, n, probe, &p)
+			err = t.on(ctx, n, probe, &p, first, fill)
+			first = first && p.Wait == "" // once: a page that jumps about does not come to rest
 			if err == nil && p.Option {
 				return node{}, point{}, api.Failf(api.ExitUsage, "%s is an option of a closed list; run `handwheel fill <the list> <the option>`", target)
+			}
+			if err == nil && p.List {
+				if p.Under {
+					t.note("%s is a list the page hides and draws another in place of; if that one does not show the choice, click it and then the option", target)
+				}
+				return n, point{}, nil
 			}
 			if err == nil && p.Gone {
 				err = errGone
@@ -105,9 +139,14 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 				if err == nil && p.I < len(q.Quads) {
 					c := q.Quads[p.I]
 					at := point{(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4}
-					moving := !still || math.Abs(at.x-last.x) >= 1 || math.Abs(at.y-last.y) >= 1
+					moved := !still || math.Abs(at.x-last.x) >= 1 || math.Abs(at.y-last.y) >= 1
+					if !still || moving.IsZero() {
+						moving = time.Now()
+					}
 					last, still, err = at, true, errMoving
-					if !moving {
+					// What never rests, as a ticker or a game piece, is taken where it is.
+					never := time.Since(moving) > 2*time.Second
+					if !moved || never {
 						why := ""
 						if p.Framed {
 							why = t.overInner(ctx, n, at)
@@ -116,6 +155,9 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 							why = t.overFrame(ctx, n.sid, at)
 						}
 						if why == "" {
+							if moved {
+								t.note("%s never came to rest, so it was taken as it moved", target)
+							}
 							return n, at, nil
 						}
 						err, still = fmt.Errorf("%q", api.Clip(why, 200)), false
@@ -251,7 +293,7 @@ func (t *tab) overFrame(ctx context.Context, sid string, p point) string {
 func (t *tab) others(role string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_, all, err := t.snapshot(ctx, nil, true, false)
+	all, err := t.roles(ctx)
 	if err != nil {
 		return ""
 	}
@@ -279,6 +321,9 @@ func (t *tab) timeout(target string, why error) error {
 	if why == nil {
 		why = errNone
 	}
+	if errors.Is(why, errNone) && refForm.MatchString(target) {
+		return api.Failf(api.ExitTimeout, "the page was too busy to look at %s in time; run it again, or `handwheel snap` for current refs", target)
+	}
 	if errors.Is(why, errNone) {
 		if plainWords.MatchString(target) {
 			return api.Failf(api.ExitTimeout, "nothing on the page matches the CSS selector %s; to name words on the page use 'text:%s', or 'button:%s' for a control", target, target, target)
@@ -302,7 +347,16 @@ func (t *tab) mouse(ctx context.Context, sid, kind string, p point, button strin
 		"type": kind, "x": p.x, "y": p.y, "button": api.FirstOf(button, "none"), "buttons": buttons, "clickCount": clicks, "modifiers": mods}, nil)
 }
 
-func (t *tab) click(ctx context.Context, target, button string, clicks int) error {
+// clicking is how a click is made: with which button, how often, with which keys held
+// down, and how long the button stays down.
+type clicking struct {
+	button string
+	times  int
+	with   []string
+	hold   time.Duration
+}
+
+func (t *tab) click(ctx context.Context, target string, how clicking) error {
 	n, p, err := t.aim(ctx, target)
 	if err != nil {
 		return err
@@ -310,24 +364,66 @@ func (t *tab) click(ctx context.Context, target, button string, clicks int) erro
 	if err := t.mouse(ctx, n.sid, "mouseMoved", p, "", 0, 0); err != nil {
 		return err
 	}
+	button, mods := how.button, 0
+	for _, k := range how.with {
+		mods |= modBits[k]
+		defer t.keyUp(n.sid, k) // also if its going down is not answered in time
+		if err := t.key(ctx, n.sid, "rawKeyDown", k, mods); err != nil {
+			return err
+		}
+	}
 	down := false
 	defer func() {
 		if down { // stopped halfway, perhaps by a person who now drives this page
 			t.letUp(n.sid, button)
 		}
 	}()
-	for i := 1; i <= clicks; i++ {
+	for i := 1; i <= how.times; i++ {
 		down = true
-		if err := t.mouse(ctx, n.sid, "mousePressed", p, button, i, 0); err != nil {
+		if err := t.mouse(ctx, n.sid, "mousePressed", p, button, i, mods); err != nil {
 			return err
 		}
-		if err := t.mouse(ctx, n.sid, "mouseReleased", p, button, i, 0); err != nil {
+		if err := pause(ctx, how.hold); err != nil {
+			return err
+		}
+		if err := t.mouse(ctx, n.sid, "mouseReleased", p, button, i, mods); err != nil {
 			return err
 		}
 		down = false
 	}
 	return nil
 }
+
+func pause(ctx context.Context, d time.Duration) error {
+	if d == 0 {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// key sends half of a key that only modifies others.
+func (t *tab) key(ctx context.Context, sid, kind, name string, mods int) error {
+	k := held[modBits[name]]
+	return t.b.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": kind, "key": k.name, "code": k.name + "Left", "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
+}
+
+// keyUp lets go of a key that modifies others, though the page may be too busy to answer.
+func (t *tab) keyUp(sid, name string) {
+	c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	t.key(c, sid, "keyUp", name, 0) //nolint:errcheck // best effort on a page that may be gone
+}
+
+// held is the keys that modify others, by the bit each sets.
+var held = map[int]struct {
+	name string
+	vk   int
+}{1: {"Alt", 18}, 2: {"Control", 17}, 4: {"Meta", 91}, 8: {"Shift", 16}}
 
 // letUp ends a press that will not be finished. It does so off the page, so that nothing
 // is clicked and nothing carried is dropped. Off the page is off it at any scale, so it
@@ -340,11 +436,14 @@ func (t *tab) letUp(sid, button string) {
 
 // drag presses on one element and lets go on another. A page that uses the
 // browser's own drag and drop gets its events; one that follows the mouse gets that.
-func (t *tab) drag(ctx context.Context, from, to string) error {
+// Between the two it may pass over others, as a line that is drawn does.
+func (t *tab) drag(ctx context.Context, from string, stops []string) error {
 	// Before anything is pressed: a drag given up halfway is work to undo.
-	if !pointForm.MatchString(to) {
-		if _, err := t.one(ctx, to); err != nil {
-			return err
+	for _, to := range stops {
+		if !pointForm.MatchString(to) {
+			if _, err := t.one(ctx, to); err != nil {
+				return err
+			}
 		}
 	}
 	n, p, err := t.aim(ctx, from)
@@ -359,15 +458,20 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 		return err
 	}
 	at, down, dropped := p, false, false
+	var data json.RawMessage // what the browser carries, if the page uses its own drag and drop
 	defer func() {
 		// Also after a failure: a button left down would turn the next click into a drag.
 		c, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if down && !dropped {
-			select {
-			case data := <-began: // the browser is still carrying it, and would ignore the next drag
+			if data == nil {
+				select {
+				case data = <-began:
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+			if data != nil { // it is carrying it still, and would ignore the next drag
 				t.b.Call(c, n.sid, "Input.dispatchDragEvent", map[string]any{"type": "dragCancel", "x": at.x, "y": at.y, "data": data}, nil) //nolint:errcheck // best effort on a page that may be gone
-			case <-time.After(100 * time.Millisecond):
 			}
 		}
 		if down {
@@ -393,33 +497,46 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 			return err
 		}
 	}
-	m, q, err := t.aim(ctx, to)
-	if err != nil {
-		return err
-	}
-	if m.sid != n.sid {
-		return api.Failf(api.ExitUsage, "%s and %s are in different sites' frames; a drag cannot cross them", from, to)
-	}
-	var data json.RawMessage
-	select {
-	case data = <-began:
-	case <-time.After(100 * time.Millisecond):
-	}
-	if data != nil {
-		for _, kind := range []string{"dragEnter", "dragOver", "drop"} {
-			if err := t.placed(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
+	for i, to := range stops {
+		m, q, err := t.aim(ctx, to)
+		if err != nil {
+			return err
+		}
+		if m.sid != n.sid {
+			return api.Failf(api.ExitUsage, "%s and %s are in different sites' frames; a drag cannot cross them", from, to)
+		}
+		if i == 0 {
+			select {
+			case data = <-began:
+			case <-time.After(100 * time.Millisecond):
+				dropped = true // nothing is carried
+			}
+		}
+		if data != nil {
+			for _, kind := range []string{"dragEnter", "dragOver"} {
+				if err := t.placed(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
+					return err
+				}
+			}
+			at = q
+			continue
+		}
+		start := at
+		if i == 0 { // not from where the press was proved a drag: a list that sorts itself goes by the way it moves
+			start = p
+		}
+		for i := 1.0; i <= 5; i++ {
+			at = point{start.x + (q.x-start.x)*i/5, start.y + (q.y-start.y)*i/5}
+			if err := t.mouse(ctx, n.sid, "mouseMoved", at, "left", 0, 0); err != nil {
 				return err
 			}
 		}
-		at, dropped = q, true
-		return letGo()
 	}
-	dropped = true
-	for i := 1.0; i <= 5; i++ {
-		at = point{p.x + (q.x-p.x)*i/5, p.y + (q.y-p.y)*i/5}
-		if err := t.mouse(ctx, n.sid, "mouseMoved", at, "left", 0, 0); err != nil {
+	if data != nil {
+		if err := t.placed(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": "drop", "x": at.x, "y": at.y, "data": data}, nil); err != nil {
 			return err
 		}
+		dropped = true
 	}
 	return letGo()
 }
@@ -430,12 +547,14 @@ const fillStart = `function (text) {
   const el = this, tag = el.localName, type = (el.type || '').toLowerCase()
   const tell = () => { for (const e of ['input', 'change']) el.dispatchEvent(new Event(e, { bubbles: true })) }
   if (tag === 'select') {
-    const want = text.trim().toLowerCase(), all = [...el.options]
-    const o = all.find(o => o.value === text) || all.find(o => o.label.trim().toLowerCase() === want)
-    if (!o) return { no: 'it has no such option', options: all.slice(0, 20).map(o => o.label.trim()) }
-    if (o.disabled) return { no: 'that option is disabled' }
-    if (el.multiple) o.selected = true; else el.value = o.value
-    tell(); return { done: true, value: o.label.trim() }
+    const all = [...el.options]
+    const named = (t) => all.find(o => o.value === t) || all.find(o => o.label.trim().toLowerCase() === t.trim().toLowerCase())
+    let picked = [named(text)]
+    if (el.multiple && !picked[0]) picked = text.trim() ? text.split(',').map((t) => named(t.trim())) : []
+    if (picked.includes(undefined)) return { no: 'it has no such option', options: all.slice(0, 20).map(o => o.label.trim()) }
+    if (picked.some(o => o.disabled)) return { no: 'that option is disabled' }
+    if (el.multiple) for (const o of all) o.selected = picked.includes(o); else el.value = picked[0].value
+    tell(); return { done: true, value: picked.map(o => o.label.trim()).join(', ') }
   }
   if (tag === 'input' && ['checkbox', 'radio', 'file', 'button', 'submit', 'image', 'reset'].includes(type)) return { no: 'it is a ' + type + ', not a text field' }
   if (tag !== 'input' && tag !== 'textarea' && !el.isContentEditable) {
@@ -444,39 +563,50 @@ const fillStart = `function (text) {
   if (el.readOnly) return { no: 'it is read-only' }
   el.focus()
   if (['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(type)) {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, text); tell()
-    if (el.value !== text && type !== 'range') return { no: 'a ' + type + ' field refused ' + JSON.stringify(text) }
+    if (type === 'datetime-local') text = text.trim().replace(' ', 'T')
+    const was = el.value, set = (v) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v)
+    set(text)
+    if (text && !el.value) { // it holds nothing that it cannot read
+      set(was)
+      return { no: 'a ' + type + ' field takes ' + { date: 'yyyy-mm-dd', time: 'hh:mm', 'datetime-local': 'yyyy-mm-ddThh:mm', month: 'yyyy-mm', week: 'yyyy-Www, such as 2026-W05' }[type] + ', not ' + JSON.stringify(text) }
+    }
+    if (type === 'color' && el.value !== text.toLowerCase()) { set(was); return { no: 'a color field takes #rrggbb, not ' + JSON.stringify(text) } }
+    tell()
     return { done: true, value: el.value }
   }
   if (el.select) el.select(); else getSelection().selectAllChildren(el)
-  return { secret: type === 'password' }
+  return { secret: type === 'password', plain: tag !== 'div' && !el.isContentEditable }
 }`
 
-func (t *tab) fill(ctx context.Context, target, text string) (string, error) {
-	n, _, err := t.aim(ctx, target)
-	if err != nil {
-		return "", err
-	}
+// fill also says whether the field takes a secret, which is then kept out of every log.
+func (t *tab) fill(ctx context.Context, target, text string) (said string, secret bool, err error) {
 	var r struct {
-		No, Value    string
-		Options      []string
-		Done, Secret bool
+		No, Value           string
+		Options             []string
+		Done, Secret, Plain bool
+	}
+	n, _, err := t.aimed(ctx, target, true)
+	if err == nil { // a label stands for its field
+		n, err = t.via(ctx, n, "function () { return this.control || this }")
+	}
+	if err != nil {
+		return "", r.Secret, err
 	}
 	for began := time.Now(); ; { // a list that depends on another is filled a moment after it
 		if err := t.on(ctx, n, fillStart, &r, text); err != nil {
-			return "", err
+			return "", r.Secret, err
 		}
 		if len(r.Options) == 0 || time.Since(began) > 2*time.Second {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return "", r.Secret, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 		r.No, r.Options = "", nil
 		if n, err = t.one(ctx, target); err != nil { // the page may have put a new list in its place
-			return "", err
+			return "", r.Secret, err
 		}
 	}
 	if r.No != "" {
@@ -484,35 +614,47 @@ func (t *tab) fill(ctx context.Context, target, text string) (string, error) {
 			r.Options[i] = strconv.Quote(api.Clip(v, 60))
 		}
 		if len(r.Options) > 0 {
-			return "", api.Failf(api.ExitUsage, "%s has no option %q; it has %s", target, text, strings.Join(r.Options, ", "))
+			return "", false, api.Failf(api.ExitUsage, "%s has no option %q; it has %s", target, text, strings.Join(r.Options, ", "))
 		}
-		return "", api.Failf(api.ExitUsage, "%s cannot be filled: %q", target, api.Clip(r.No, 200))
+		return "", false, api.Failf(api.ExitUsage, "%s cannot be filled: %q", target, api.Clip(r.No, 200))
 	}
 	if r.Done {
-		return fmt.Sprintf("now %q", api.Clip(r.Value, 200)), nil
+		return fmt.Sprintf("now %q", api.Clip(r.Value, 200)), false, nil
 	}
 	if text == "" {
 		err = t.press(ctx, "Delete")
 	} else {
-		err = t.b.Call(ctx, n.sid, "Input.insertText", map[string]any{"text": text}, nil)
+		// All but the last character at once, and that as a key: a field that offers
+		// suggestions, or checks itself, may listen for keys alone.
+		last := ""
+		if c := text[len(text)-1]; r.Plain && c > ' ' && c < 0x7f {
+			text, last = text[:len(text)-1], string(c)
+		}
+		if text != "" {
+			err = t.b.Call(ctx, n.sid, "Input.insertText", map[string]any{"text": text}, nil)
+		}
+		if err == nil && last != "" {
+			err = t.pressIn(ctx, n.sid, last, 0)
+		}
+		text += last
 	}
 	if err != nil {
-		return "", err
+		return "", r.Secret, err
 	}
 	var now string
 	if err := t.on(ctx, n, `function () { return 'value' in this ? this.value : this.innerText }`, &now); err != nil {
 		if r.Secret { // what keeps it out of the log
-			return fmt.Sprintf("(%d characters)", utf8.RuneCountInString(text)), nil
+			return fmt.Sprintf("(%d characters)", utf8.RuneCountInString(text)), true, nil
 		}
-		return "", nil //nolint:nilerr // filling a field may remove it; the fill itself happened
+		return "", false, nil //nolint:nilerr // filling a field may remove it; the fill itself happened
 	}
 	if r.Secret {
-		return fmt.Sprintf("(%d characters)", utf8.RuneCountInString(now)), nil
+		return fmt.Sprintf("(%d characters)", utf8.RuneCountInString(now)), true, nil
 	}
 	if strings.TrimSpace(now) != strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")) {
 		t.note("the field now holds %q", api.Clip(now, 200))
 	}
-	return "", nil
+	return "", false, nil
 }
 
 type keyDef struct {
@@ -532,6 +674,80 @@ var keys = map[string]keyDef{
 
 var modBits = map[string]int{"Alt": 1, "Option": 1, "Control": 2, "Ctrl": 2, "Meta": 4, "Cmd": 4, "Command": 4, "Shift": 8}
 
+// clipping is the keys that copy, cut and paste, on any system.
+var clipping = map[string]string{}
+
+func init() {
+	for _, m := range []string{"Control", "Ctrl", "Meta", "Cmd", "Command"} {
+		for k, do := range map[string]string{"c": "copy", "x": "cut", "v": "paste"} {
+			for _, shift := range []string{"+", "+Shift+"} {
+				clipping[m+shift+k], clipping[m+shift+strings.ToUpper(k)] = do, do
+			}
+		}
+	}
+}
+
+// clip copies, cuts and pastes with a clipboard of the session's own. The machine's is the
+// person's, and may hold a password, so no key is sent: the page gets the event a key would
+// cause, and may put in or take out what it likes, as a spreadsheet does.
+func (t *tab) clip(ctx context.Context, sid, do string) (string, error) {
+	const script = `((kind, text, html) => {
+  let a = document.activeElement || document.body
+  for (let b; (b = a.shadowRoot?.activeElement || a.contentDocument?.activeElement);) a = b
+  const doc = a.ownerDocument, field = typeof a.selectionStart === 'number', data = new doc.defaultView.DataTransfer()
+  if (kind === 'paste') { data.setData('text/plain', text); if (html) data.setData('text/html', html) }
+  const its = !a.dispatchEvent(new doc.defaultView.ClipboardEvent(kind, { clipboardData: data, bubbles: true, cancelable: true, composed: true }))
+  const edits = field ? !a.readOnly && !a.disabled : a.isContentEditable || a.localName === 'input'
+  if (kind === 'paste') return { its, edits }
+  if (its) return { its, text: data.getData('text/plain'), html: data.getData('text/html') }
+  if (a.type === 'password') return { secret: true }
+  if (field) return { edits, text: a.value.slice(a.selectionStart, a.selectionEnd) }
+  const s = doc.getSelection(), box = doc.createElement('div')
+  if (s.rangeCount) box.append(s.getRangeAt(0).cloneContents())
+  return { edits, text: s.toString(), html: box.innerHTML }
+})`
+	t.s.mu.Lock()
+	had := t.s.clipped
+	t.s.mu.Unlock()
+	if do == "paste" && had == ([2]string{}) {
+		return "", api.Failf(api.ExitUsage, "this session has copied nothing; its clipboard is its own, and not the person's")
+	}
+	var r struct {
+		Its, Edits, Secret bool
+		Text, HTML         string
+	}
+	if err := t.in(ctx, place{sid: sid}, fmt.Sprintf("%s(%s, %s, %s)", script, quoted(do), quoted(had[0]), quoted(had[1])), &r); err != nil {
+		return "", err
+	}
+	if do == "paste" {
+		if !r.Its && !r.Edits {
+			return "", api.Failf(api.ExitUsage, "nothing that takes text has the focus; click it first")
+		}
+		if !r.Its {
+			return "", t.b.Call(ctx, sid, "Input.insertText", map[string]any{"text": had[0]}, nil)
+		}
+		return "", nil
+	}
+	if r.Secret {
+		return "", api.Failf(api.ExitUsage, "a password field gives nothing to copy")
+	}
+	if r.Text == "" && r.HTML == "" {
+		return "", api.Failf(api.ExitUsage, "nothing is selected to %s", do)
+	}
+	if len(r.Text)+len(r.HTML) > 10<<20 {
+		return "", api.Failf(api.ExitUsage, "that is over 10 MB, the most a session copies")
+	}
+	t.s.mu.Lock()
+	t.s.clipped = [2]string{r.Text, r.HTML}
+	t.s.mu.Unlock()
+	if do == "cut" && !r.Its && r.Edits {
+		if err := t.pressIn(ctx, sid, "Delete", 0); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%d characters, for this session alone", utf8.RuneCountInString(r.Text)), nil
+}
+
 // clipboardKey says whether a browser would copy, cut or paste at this key. The clipboard
 // is the person's, and may hold a password, so an agent has no use of it. macOS does these
 // by menu command, not by key, so there the key alone does nothing.
@@ -548,10 +764,10 @@ var agentEdits = map[string]string{"a": "selectAll", "z": "undo"}
 var personEdits = map[string]string{"a": "selectAll", "z": "undo", "c": "copy", "x": "cut"}
 
 func (t *tab) press(ctx context.Context, combo string) error {
-	return t.pressIn(ctx, t.focused(ctx), combo)
+	return t.pressIn(ctx, t.focused(ctx), combo, 0)
 }
 
-func (t *tab) pressIn(ctx context.Context, sid, combo string) error {
+func (t *tab) pressIn(ctx context.Context, sid, combo string, hold time.Duration) error {
 	parts := strings.Split(combo, "+")
 	if strings.HasSuffix(combo, "+") { // "+" itself, alone or with modifiers
 		parts = append(parts[:len(parts)-2], "+")
@@ -567,6 +783,20 @@ func (t *tab) pressIn(ctx context.Context, sid, combo string) error {
 	name := parts[len(parts)-1]
 	if clipboardKey(runtime.GOOS, mods, name) {
 		return api.Failf(api.ExitUsage, "%s would use the clipboard, which is the person's; use fill or type to enter text, and text to read it", combo)
+	}
+	if bit, ok := modBits[name]; ok { // alone, as a game or an editor may use it
+		defer t.keyUp(sid, name)
+		if err := t.key(ctx, sid, "rawKeyDown", name, mods|bit); err != nil {
+			return err
+		}
+		return pause(ctx, hold)
+	}
+	if _, ok := keys[name]; !ok && len(name) > 1 {
+		for known := range keys {
+			if strings.EqualFold(known, name) {
+				name = known
+			}
+		}
 	}
 	k, ok := keys[name]
 	key := name
@@ -591,10 +821,29 @@ func (t *tab) pressIn(ctx context.Context, sid, combo string) error {
 	if c, ok := agentEdits[strings.ToLower(name)]; ok && mods&(2|4) != 0 {
 		ev["commands"] = []string{c}
 	}
-	if err := t.b.Call(ctx, sid, "Input.dispatchKeyEvent", ev, nil); err != nil {
-		return err
+	up := map[string]any{"type": "keyUp", "key": key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}
+	if hold == 0 { // the browser takes them in order, so both are on their way at once
+		down, release := t.b.Send(sid, "Input.dispatchKeyEvent", ev), t.b.Send(sid, "Input.dispatchKeyEvent", up)
+		if err := down(ctx, nil); err != nil {
+			return err
+		}
+		return release(ctx, nil)
 	}
-	return t.b.Call(ctx, sid, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": k.code, "windowsVirtualKeyCode": k.vk, "modifiers": mods}, nil)
+	for began := time.Now(); ; {
+		if err := t.b.Call(ctx, sid, "Input.dispatchKeyEvent", ev, nil); err != nil {
+			t.b.Send(sid, "Input.dispatchKeyEvent", up)
+			return err
+		}
+		left := hold - time.Since(began)
+		if left <= 0 {
+			return t.b.Call(ctx, sid, "Input.dispatchKeyEvent", up, nil)
+		}
+		if err := pause(ctx, min(left, 33*time.Millisecond)); err != nil {
+			t.b.Send(sid, "Input.dispatchKeyEvent", up) // a key left down would go on repeating for the page
+			return err
+		}
+		ev["autoRepeat"] = true // as a keyboard does, about 30 times a second
+	}
 }
 
 // focused is the process that should get the keyboard: an out-of-process frame
@@ -740,6 +989,7 @@ func act(ctx context.Context, s *session, o api.Options, do func(*tab) error) er
 	}
 	t.mu.Lock()
 	navs, opens, wants, loader := t.navs, t.opens, t.wants, t.loader
+	t.choosing = nil
 	t.dialogOK, t.dialogIn = o.Has("accept") || o.Has("answer"), o.Flag["answer"]
 	t.mu.Unlock()
 	s.mu.Lock()
@@ -755,40 +1005,87 @@ func act(ctx context.Context, s *session, o api.Options, do func(*tab) error) er
 		t.dialogOK, t.dialogIn = false, ""
 		t.mu.Unlock()
 	}()
+	for _, sid := range t.sessions() { // told of, and not left open where nobody sees it
+		t.b.Send(sid, "Page.setInterceptFileChooserDialog", map[string]any{"enabled": true})
+		defer t.b.Send(sid, "Page.setInterceptFileChooserDialog", map[string]any{"enabled": false})
+	}
 	if err := do(t); err != nil {
 		return err
 	}
 	t.settle(ctx, navs, opens, wants)
 	t.mu.Lock()
+	t.acted = time.Now()
 	stayed := t.navs != navs && t.loader == loader
+	if t.loader != loader && t.status >= 400 {
+		t.tell("the page it led to is an error: HTTP %d", t.status)
+	}
+	if t.loader != loader && t.robots != "" && t.robots == t.loader {
+		t.tell("%s", "this is the site's check for robots, not the page you asked for; `handwheel wait` for what lies behind it, or `handwheel ask` a person to pass it")
+	}
+	if t.choosing != nil {
+		t.tell("%s", "it asks for files, and has none: `handwheel upload <the same target> <file>...` gives them")
+	}
 	t.mu.Unlock()
 	s.arrived(ctx, files, stayed)
 	return nil
 }
 
 func doDrag(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
-	return act(ctx, s, o, func(t *tab) error { return t.drag(ctx, o.Pos[0], o.Pos[1]) })
+	return act(ctx, s, o, func(t *tab) error { return t.drag(ctx, o.Pos[0], o.Pos[1:]) })
 }
 
 func doClick(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
-	button, n := "left", 1
+	how := clicking{button: "left", times: 1}
 	if o.Has("right") {
-		button = "right"
+		how.button = "right"
 	}
 	if o.Has("double") {
-		n = 2
+		how.times = 2
 	}
-	return act(ctx, s, o, func(t *tab) error { return t.click(ctx, o.Pos[0], button, n) })
+	if v, ok := o.Flag["with"]; ok {
+		how.with = strings.Split(v, "+")
+		for _, k := range how.with {
+			if modBits[k] == 0 {
+				return api.Failf(api.ExitUsage, "--with takes Alt, Control, Meta or Shift, or several joined with +; got %s", v)
+			}
+		}
+	}
+	var err error
+	if how.hold, err = holding(o); err != nil {
+		return err
+	}
+	return act(ctx, s, o, func(t *tab) error { return t.click(ctx, o.Pos[0], how) })
+}
+
+// holding is how long a key or a button is to stay down.
+func holding(o api.Options) (time.Duration, error) {
+	v, ok := o.Flag["hold"]
+	if !ok {
+		return 0, nil
+	}
+	d, err := duration(v)
+	if err != nil {
+		return 0, api.Failf(api.ExitUsage, "--hold takes a time such as 800ms or 2s; got %s", v)
+	}
+	return d, nil
 }
 
 func doFill(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
 	if len(o.Pos)%2 != 0 {
 		return api.Failf(api.ExitUsage, "fill takes a target and a text for each field; %s has no text", o.Pos[len(o.Pos)-1])
 	}
+	s.mu.Lock()
+	s.secret = map[int]bool{}
+	s.mu.Unlock()
 	return act(ctx, s, o, func(t *tab) error {
 		var said []string
 		for i := 0; i < len(o.Pos); i += 2 {
-			text, err := t.fill(ctx, o.Pos[i], o.Pos[i+1])
+			text, secret, err := t.fill(ctx, o.Pos[i], o.Pos[i+1])
+			if secret {
+				s.mu.Lock()
+				s.secret[i+1] = true
+				s.mu.Unlock()
+			}
 			if err != nil {
 				if i > 0 {
 					t.note("the first %d of %d fields were filled", i/2, len(o.Pos)/2)
@@ -811,10 +1108,10 @@ func doType(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 			var err error
 			switch {
 			case c == '\n':
-				err = t.pressIn(ctx, sid, "Enter")
+				err = t.pressIn(ctx, sid, "Enter", 0)
 				sid = t.focused(ctx) // a form may have moved on to its next field
 			case c < 0x80:
-				err = t.pressIn(ctx, sid, string(c))
+				err = t.pressIn(ctx, sid, string(c), 0)
 			default:
 				err = t.b.Call(ctx, sid, "Input.insertText", map[string]any{"text": string(c)}, nil)
 			}
@@ -826,8 +1123,18 @@ func doType(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 	})
 }
 
-func doPress(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
-	return act(ctx, s, o, func(t *tab) error { return t.press(ctx, o.Pos[0]) })
+func doPress(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	hold, err := holding(o)
+	if err != nil {
+		return err
+	}
+	return act(ctx, s, o, func(t *tab) error {
+		if do := clipping[o.Pos[0]]; do != "" {
+			r.Text, err = t.clip(ctx, t.focused(ctx), do)
+			return err
+		}
+		return t.pressIn(ctx, t.focused(ctx), o.Pos[0], hold)
+	})
 }
 
 func doHover(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
@@ -870,7 +1177,7 @@ func doCheck(want bool) func(context.Context, *session, api.Options, *api.Call, 
 			if err != nil {
 				return err
 			}
-			if err := t.click(ctx, t.ref(at), "left", 1); err != nil {
+			if err := t.click(ctx, t.ref(at), clicking{button: "left", times: 1}); err != nil {
 				return err
 			}
 			for began := time.Now(); ; { // a switch may ask its server first
@@ -887,40 +1194,65 @@ func doCheck(want bool) func(context.Context, *session, api.Options, *api.Call, 
 	}
 }
 
-// pane finds what scrolls: the document or, in an application that fills the window,
-// its largest part that scrolls by itself.
+// pane finds what scrolls: the part of the page a target is in or, without one, the
+// document or, in an application that fills the window, its largest part that scrolls by
+// itself. Sideways is a question of its own: a wide table scrolls where the page does not.
 const pane = `const d = document.scrollingElement || document.documentElement
+  const runs = (x) => (side ? x.scrollWidth > x.clientWidth + 1 : x.scrollHeight > x.clientHeight + 1) && /auto|scroll/.test(getComputedStyle(x)[side ? 'overflowX' : 'overflowY'])
   let e = d
-  if (d.scrollHeight <= innerHeight + 1) {
+  if (within) {
+    e = this.nodeType === 1 ? this : this.parentElement
+    while (e && e !== d && !runs(e)) e = e.parentElement || e.getRootNode().host
+    e ||= d
+  } else if (side ? d.scrollWidth <= innerWidth + 1 : d.scrollHeight <= innerHeight + 1) {
     let most = 0
     for (const x of document.querySelectorAll('*')) {
-      if (x === d || x === document.body || x.scrollHeight <= x.clientHeight + 1 || x.clientHeight * x.clientWidth <= most) continue
-      if (!/auto|scroll/.test(getComputedStyle(x).overflowY) || !x.checkVisibility({ visibilityProperty: true })) continue
+      if (x === d || x === document.body || x.clientHeight * x.clientWidth <= most || !runs(x) || !x.checkVisibility({ visibilityProperty: true })) continue
       e = x; most = x.clientHeight * x.clientWidth
     }
   }
-  const high = e === d ? innerHeight : e.clientHeight;`
+  const size = e === d ? (side ? innerWidth : innerHeight) : side ? e.clientWidth : e.clientHeight, all = side ? e.scrollWidth : e.scrollHeight;`
+
+const scrolling = `function (way, within) {
+  const side = way === 'left' || way === 'right'
+  ` + pane + `
+  const was = side ? e.scrollLeft : e.scrollTop
+  const to = { down: was + size * .9, right: was + size * .9, up: was - size * .9, left: was - size * .9, top: 0, bottom: all }[way]
+  e.scrollTo({ [side ? 'left' : 'top']: to, behavior: 'instant' })
+  return [Math.round(side ? e.scrollLeft : e.scrollTop), Math.max(0, all - size), +(e !== d)]
+}`
 
 func doScroll(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
 	t, err := s.page()
 	if err != nil {
 		return err
 	}
-	to := map[string]string{"down": "e.scrollTop + high * .9", "up": "e.scrollTop - high * .9", "top": "0", "bottom": "e.scrollHeight"}[o.Pos[0]]
-	if to != "" {
-		err = t.eval(ctx, "{"+pane+" e.scrollTo({top: "+to+", behavior: 'instant'}) }", nil)
-	} else {
-		var n node
-		if n, err = t.one(ctx, o.Pos[0]); err == nil {
-			err = t.on(ctx, n, "function () { this.scrollIntoView({block: 'center', behavior: 'instant'}) }", nil)
+	way, within := o.Pos[0], len(o.Pos) == 2
+	if !slices.Contains([]string{"down", "up", "left", "right", "top", "bottom"}, way) {
+		if within {
+			return api.Failf(api.ExitUsage, "usage: handwheel %s", api.Commands["scroll"].Use)
 		}
-	}
-	if err != nil {
-		return err
+		n, err := t.one(ctx, way)
+		if err != nil {
+			return err
+		}
+		return t.on(ctx, n, "function () { (this.nodeType === 1 ? this : this.parentElement).scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'}) }", nil)
 	}
 	var at []int
-	if err := t.eval(ctx, "(() => {"+pane+" return [Math.round(e.scrollTop), Math.max(0, e.scrollHeight - high), +(e !== d)] })()", &at); err != nil || len(at) != 3 {
+	if within {
+		n, err := t.one(ctx, o.Pos[1])
+		if err != nil {
+			return err
+		}
+		err = t.on(ctx, n, scrolling, &at, way, true)
+		if err != nil {
+			return err
+		}
+	} else if err := t.eval(ctx, "("+scrolling+")("+quoted(way)+", false)", &at); err != nil {
 		return err
+	}
+	if len(at) != 3 {
+		return nil
 	}
 	r.Text = fmt.Sprintf("at %d of %d px", at[0], at[1])
 	if at[2] == 1 {

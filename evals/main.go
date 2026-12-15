@@ -66,6 +66,13 @@ var tasks = []task{
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-miniwob" {
+		if err := miniwob(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, "evals:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "evals:", err)

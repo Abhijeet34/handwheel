@@ -19,7 +19,7 @@ func TestReadAndAct(t *testing.T) {
 	snap := s.has(`heading "Home" h1`, "snap")
 	s.has(`"clicked"`, "click", refOf(t, snap, `button "Go"`))
 	s.ok("fill", "textbox:Name", "Ada")
-	s.fails(api.ExitUsage, "a role such as button", "fill", "role:textbox:Name", "Ada")
+	s.fails(api.ExitUsage, "a role such as button", "fill", "control:Name", "Ada")
 	s.has("Ada", "text", "#name")
 	s.ok("fill", "#name", "")
 	s.has("\"\"", "eval", "JSON.stringify(document.querySelector('#name').value)")
@@ -123,7 +123,7 @@ func TestTargetsNamedByWords(t *testing.T) {
 	if out := s.fails(api.ExitUsage, `"twice one"`, "click", "i"); !regexp.MustCompile(`e\d+ "twice one", e\d+`).MatchString(out) {
 		t.Fatal(out)
 	}
-	s.has("nothing here takes a ref", "snap", "-i")
+	s.has(`clickable "Plain words" [e`, "snap", "-i")
 	s.ok("eval", "document.body.innerHTML='<ul><li>live <button>Delete</button><li>draft <button>Delete</button></ul>'")
 	s.has("listitem: draft\n button", "snap")
 }

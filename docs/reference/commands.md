@@ -13,7 +13,13 @@ A target names one thing on the page:
 - a CSS selector, such as `#email`
 - a point of the visible page, such as `300,200`, for a canvas or a map
 
+A selector is looked for in the page, then in the open shadow trees of its components, then in its frames, and the first of these that has a match decides.
+Frames are asked once the page has been still for 2 seconds, or the command has waited that long, so that an element still on its way is not mistaken for one of an advert.
+Roles and words are looked for in all of them at once, closed shadow trees included.
+`clickable` is the role `snap` gives an element that answers to a click and has no role of its own.
+
 Actions wait for the target to exist, be visible, be still and be uncovered.
+One that moves for over 2 seconds is taken as it moves, and the result says so.
 A target that matches several things is refused, with a ref for each of the first eight; only `wait` takes any of them.
 Refs stop working when the page navigates; run `snap` again.
 
@@ -23,28 +29,28 @@ Refs stop working when the page navigates; run `snap` again.
 |---|---|
 | `open <url> [--new] [--signed-in] [--headed\|--headless] [--allow host,*.host] [--deny host,*.host] [--local port,port]` | Opens a page. `--new` uses another tab, `--signed-in` a sign-in a person kept for the site, `--allow` limits the session, `--deny` keeps hosts out of it (`ads` stands for well-known hosts of adverts, trackers and coin miners), `--local` names ports of this machine its pages may call |
 | `snap [target] [-i] [--changed] [--urls] [--find words]` | Prints the page as text with refs. `-i` keeps only what can be acted on; `--changed` prints what came, went and moved since the last whole `snap`; `--urls` adds link addresses; `--find` keeps the lines holding the words |
-| `text [target] [--find words]` | Prints the plain text, with the text of every visible frame |
+| `text [target] [--find words]` | Prints the plain text, with the text of every visible frame, or the text of a PDF |
 | `html [target] [--find words]` | Prints the HTML of a part of the page, or of all of it, between the page marks |
-| `data [table] [--find words]` | Lists the tables, and what the page publishes for programs: JSON-LD, its description, its feeds. With a table, prints its rows as CSV |
+| `data [table] [--find words]` | Lists the tables and grids, and what the page publishes for programs: JSON-LD, its description, its feeds. With a table, prints its rows as CSV; of a grid that draws only the rows in view, those rows, and a note that says how many it has |
 | `shot <file> [--full] [--target t] [--refs] [--against earlier.png]` | Writes a `.png`, `.jpg`, `.webp` or `.pdf`. `--refs` draws each ref on the picture; `--against` counts the pixels that differ from an earlier `.png`, and says where |
 | `eval <javascript>` | Runs JavaScript and prints the result |
 | `log [--errors] [--find words]` | Prints console messages |
-| `net [--failed] [--find words]`, `net <number>` | Lists requests, or shows one: its body, and how it was encrypted |
+| `net [--failed] [--find words]`, `net <number> [--full]` | Lists requests, or shows one: its body, or the messages of a WebSocket or an event stream, and how it was encrypted. `--full` adds both sides' headers and what was sent; the values of headers that sign someone in are kept back, and so is the body of a request that was still arriving when a person took the wheel |
 | `tabs` | Lists the session's tabs |
 
 ## Act
 
 | Command | What it does |
 |---|---|
-| `click <target> [--double\|--right] [--accept] [--answer text]` | Clicks. `--accept` agrees to a dialog the click opens, `--answer` fills it in |
-| `fill <target> <text> [<target> <text>]...` | Replaces a field's value, or picks an option; with more pairs it fills a whole form |
+| `click <target> [--double\|--right] [--with Shift+Meta] [--hold 800ms] [--accept] [--answer text]` | Clicks. `--with` holds keys down, `--hold` keeps the button down, `--accept` agrees to a dialog the click opens, `--answer` fills it in |
+| `fill <target> <text> [<target> <text>]...` | Replaces a field's value, or picks an option, also of a list the page hides under a prettier one; `'a, b'` picks several where a list allows it. With more pairs it fills a whole form |
 | `type <text>` | Types where the focus is |
-| `press <key>` | Presses a key, such as `Enter` or `Control+a` |
-| `drag <target> <target>` | Drags the first onto the second |
+| `press <key> [--hold 2s]` | Presses a key, such as `Enter` or `Control+a`. `Control` or `Meta` with `c`, `x` or `v` uses a clipboard of the session's own |
+| `drag <target> <target>...` | Drags the first onto the last, over those between: `drag 100,100 150,60 200,100` draws a line |
 | `hover <target>`, `check <target>`, `uncheck <target>` | As named |
-| `scroll up\|down\|top\|bottom\|<target>` | Scrolls the page or, in an application that fills the window, the largest part of it that scrolls |
-| `upload <target> <file>...` | Gives files to a file field |
-| `save <number> <file>` | Saves a download the page started; the note that names it gives its file name |
+| `scroll up\|down\|left\|right\|top\|bottom [target]`, `scroll <target>` | Scrolls the page or, in an application that fills the window, the largest part of it that scrolls; with a target, the part that holds it. A target alone is brought into view |
+| `upload <target> <file>...` | Gives files to a file field, or to a button that asks for them |
+| `save <number>\|page\|net:<number> <file>` | Saves a download the page started, the page itself as it came (a PDF, a picture), or the body of a request |
 | `tab <number>`, `close`, `back`, `forward`, `reload` | As named |
 | `emulate [--size WxH] [--dpr n] [--dark\|--light] [--mobile] [--reduced-motion] [--contrast more\|less] [--forced-colors] [--print] [--cpu n] [--offline] [--net 3g\|4g] [--geo lat,lon] [--locale de-DE] [--timezone Europe/Berlin] [--agent words] [--reset]` | Changes what this tab sees, until `--reset` |
 
@@ -63,8 +69,10 @@ Every action from `click` to `upload`, except `scroll`, takes `--changed`: it pr
 ## Wait
 
 `wait <target> [--gone]`, `wait <target> --value <text>`, `wait <target> --count <n>`, `wait --text <words>`, `wait --url <part>` and `wait --idle` each end as soon as they are true.
+`--gone` watches the page; a selector's match in a frame is waited for only if that selector has found it there before.
 `--value` is what a field holds or an element shows; `--count` is how many elements the target names.
-`--text` looks where `text` does, in every visible frame.
+`--text` looks where `text` does, in every visible frame, and in any case.
+`--idle` does not wait for a request that has been open for over 5 seconds, as a page that listens for news keeps one open; the result says so.
 
 ## Work with a person
 
@@ -80,7 +88,8 @@ The agent reads the comment, with a ref for that part, in the notes of its next 
 
 When a page shows a check for people (reCAPTCHA, hCaptcha or Cloudflare Turnstile), the result says so.
 handwheel does not answer one.
-Many clear by themselves, so `wait` for what lies behind it, and `ask` a person if it stays.
+`open` gives a check that needs nobody 6 seconds to let the browser through.
+Many others clear by themselves, so `wait` for what lies behind it, and `ask` a person if it stays.
 
 A person driving can keep the sign-in of the site on screen.
 For 30 days `open <url> --signed-in` then starts any session signed in to that site or its subdomains.
@@ -105,6 +114,8 @@ A person's turn is marked, not repeated.
 
 A session closes after 30 idle minutes, a browser after one minute with no session, the host after 15.
 A console tab left open closes itself when the host stops.
+
+With no window, a page that asks for the camera, the microphone, notifications or the place is refused at once, as nobody would see the question; `emulate --geo` gives it a place.
 
 `open` answers when the page has loaded, or 1.5 seconds after its document is complete if pictures or adverts are still arriving; the result says which.
 A name and password in an address are used, and left out of every result and log.
