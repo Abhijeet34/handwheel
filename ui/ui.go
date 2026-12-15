@@ -6,5 +6,5 @@ import "embed"
 // Files names what it takes: a stray file of an editor or of macOS stays out, and so does
 // anything that starts with a dot.
 //
-//go:embed *.html *.js *.css hw
+//go:embed *.html *.js *.css
 var Files embed.FS

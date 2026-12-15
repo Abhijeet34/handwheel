@@ -23,6 +23,8 @@ type Session struct {
 	Open   bool     `json:"open"`
 	Tabs   []Tab    `json:"tabs"`
 	Last   int64    `json:"last"`
+	Asked  int64    `json:"asked,omitempty"` // when the agent began to wait for the person
+	AskBy  int64    `json:"askBy,omitempty"` // when the agent stops waiting, if it set a limit
 }
 
 // Upload is a file the client read for the host.

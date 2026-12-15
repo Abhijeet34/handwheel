@@ -29,7 +29,7 @@ func (s *session) take() {
 		return
 	}
 	clean := make(chan struct{})
-	s.human, s.back, s.clean = true, make(chan struct{}), clean
+	s.human, s.back, s.clean, s.took = true, make(chan struct{}), clean, time.Now()
 	if len(s.script) > 0 && len(s.script) < maxSteps {
 		s.script = append(s.script, "# a person drove here; `ask` would wait for them")
 	}
@@ -271,6 +271,8 @@ func (s *session) handback(ctx context.Context) {
 		return
 	}
 	s.human, s.ask, s.last = false, "", time.Now()
+	// The agent cannot see what the person did, and should know that something happened.
+	s.comments = append(s.comments, fmt.Sprintf("a person drove for %s and handed it back; snap to see the page as they left it", time.Since(s.took).Round(time.Second)))
 	for _, t := range s.tabs { // what happened while the person drove is theirs
 		t.mu.Lock()
 		t.drop()
@@ -298,7 +300,8 @@ func (s *session) handback(ctx context.Context) {
 // request asks the person to act and waits until they take the wheel and hand it back.
 func (s *session) request(ctx context.Context, what string) error {
 	s.mu.Lock()
-	s.ask = what
+	s.ask, s.asked = what, time.Now()
+	s.askBy, _ = ctx.Deadline()
 	turns := s.turns
 	s.mu.Unlock()
 	if what != "" {

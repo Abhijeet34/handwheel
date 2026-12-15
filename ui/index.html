@@ -3,122 +3,142 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <title>Handwheel</title>
 <link rel="icon" id="icon" href="data:,">
-<link rel="stylesheet" href="hw/fonts/fonts.css">
-<link rel="stylesheet" href="hw/variables.css">
-<link rel="stylesheet" href="hw/components/components.css">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
-<a class="wheel-skip hw-btn" href="#band">Skip to who is driving</a>
+<a class="skip key-btn" href="#band">Skip to who is driving</a>
 
-<nav class="wheel-rail" aria-label="Sessions">
-  <p class="wheel-name hw-subheading">Handwheel</p>
-  <a class="hw-small" id="waiting" hidden></a>
-  <ul class="wheel-sessions" id="sessions"></ul>
-</nav>
+<header class="top">
+  <p class="logo"><svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><rect x="48" y="16" width="48" height="224" rx="12"/><path d="M70 88L182 82A30 30 0 1 1 182 142L70 136A24 24 0 0 1 70 88Z"/><rect class="mark-leg" x="160" y="118" width="48" height="122" rx="12"/></svg>handwheel</p>
+  <a class="pill pill-amber" id="waiting" hidden></a>
+  <span class="pill pill-red" id="driving" hidden></span>
+  <span class="hoststate" id="hoststate"></span>
+</header>
 
-<main class="wheel-main" id="main">
-  <div class="hw-callout hw-callout--danger wheel-offline" id="offline" hidden>
+<main class="prog" id="main">
+  <div class="offline" id="offline" hidden>
     <strong>The host is not answering.</strong>
-    <span>What you see is the last thing it sent. Retrying. If this stays, run <code class="hw-code">handwheel console</code> in a terminal.</span>
+    <span>What you see is the last thing it sent. Retrying. If this stays, run <code>handwheel console</code> in a terminal.</span>
   </div>
 
-  <section class="hw-empty wheel-empty" id="empty">
-    <h1 class="hw-title" id="empty-title">Connecting to the host</h1>
+  <section class="empty" id="empty">
+    <h1 id="empty-title">Connecting to the host</h1>
     <div id="empty-how" hidden>
-      <p class="hw-body" id="empty-why">An agent opens one when it needs a browser. To open one yourself:</p>
-      <pre class="hw-code" id="empty-cmd" tabindex="0">handwheel open https://example.com</pre>
+      <p id="empty-why">An agent opens one when it needs a browser. To open one yourself:</p>
+      <pre id="empty-cmd" tabindex="0">handwheel open https://example.com</pre>
     </div>
   </section>
 
-  <section class="wheel-band" id="band" tabindex="-1" aria-labelledby="holder" hidden>
-    <div class="wheel-say">
-      <h1 class="hw-headline" id="holder"></h1>
-      <p class="wheel-about" id="about"></p>
-    </div>
-    <div class="wheel-acts">
-      <button class="hw-btn hw-btn--lg wheel-take" id="take" type="button"></button>
-      <button class="hw-btn hw-btn--lg hw-btn--quiet" id="end" type="button">End session</button>
-    </div>
-    <div class="wheel-confirm" id="confirm" role="group" aria-labelledby="confirm-text" hidden>
-      <span id="confirm-text"></span>
-      <button class="hw-btn hw-btn--danger-solid" id="end-yes" type="button">End session</button>
-      <button class="hw-btn" id="end-no" type="button">Keep it</button>
-    </div>
-    <div class="wheel-ask" id="ask" hidden>
-      <p class="wheel-ask-by">The agent asks</p>
-      <p class="wheel-ask-text" tabindex="0" role="group" aria-label="What the agent asks"><span class="hw-mark hw-mark--solid" id="ask-text"></span></p>
-    </div>
-    <form class="wheel-ask" id="dialog" hidden>
-      <p class="wheel-ask-by" id="dialog-by">The page asks</p>
-      <p class="wheel-dialog-text" id="dialog-text"></p>
-      <input class="hw-input" id="dialog-in" type="text" aria-labelledby="dialog-by dialog-text" autocomplete="off">
-      <div class="wheel-acts">
-        <button class="hw-btn" id="dialog-yes" type="submit">OK</button>
-        <button class="hw-btn" id="dialog-no" type="button">Cancel</button>
+  <section class="page" id="page" aria-label="Page" hidden>
+    <div class="unit" id="unit">
+      <form class="addr" id="bar">
+        <div class="nav" id="nav">
+          <button class="nb" type="button" data-nav="back" aria-label="Back">←</button>
+          <button class="nb" type="button" data-nav="forward" aria-label="Forward">→</button>
+          <button class="nb" type="button" data-nav="reload" aria-label="Reload">↻</button>
+        </div>
+        <label class="hidden" for="url">Address</label>
+        <input class="url" id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="error">
+        <div class="tabs" id="tabs" role="group" aria-label="Tabs"></div>
+      </form>
+      <div class="stage" id="stage">
+        <div class="frame" id="frame">
+          <img id="shot" alt="" hidden>
+          <textarea class="keys" id="keys" aria-label="Live page. Your keys go to it. Press Shift and Escape to leave." aria-describedby="hint" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
+          <div class="point" id="point" hidden></div>
+          <p class="cover" id="cover"></p>
+        </div>
       </div>
-    </form>
-    <p class="wheel-error" id="error" role="alert"></p>
+      <p class="lab" id="lab"><span class="drain" id="drain"></span><span class="lab-name" id="lab-name"></span><span class="lab-state" id="lab-state"></span><span class="clock" id="clock" hidden></span></p>
+    </div>
+    <p class="under"><span id="hint"></span><span class="reach" id="reach"></span></p>
   </section>
 
-  <section class="wheel-page" id="page" aria-label="Page" hidden>
-    <div class="wheel-tabs" id="tabs" role="group" aria-label="Tabs"></div>
-    <form class="wheel-bar" id="bar">
-      <div class="wheel-nav" id="nav">
-        <button class="hw-btn" type="button" data-nav="back">Back</button>
-        <button class="hw-btn" type="button" data-nav="forward">Forward</button>
-        <button class="hw-btn" type="button" data-nav="reload">Reload</button>
+  <section class="desk" id="band" tabindex="-1" aria-labelledby="about" hidden>
+    <div class="say">
+      <h1 class="head" id="about"></h1>
+      <p class="holder" id="holder"></p>
+      <p class="left small" id="left" hidden></p>
+      <div class="allow" id="allow-box" hidden>
+        <p><code class="allow-host" id="allow-host"></code> <span class="allow-why" id="allow-why"></span></p>
+        <p class="small">Allow it with the key, or leave it out: the agent has been told.</p><button id="allow-here" type="button" hidden></button>
       </div>
-      <label class="hw-visually-hidden" for="url">Address</label>
-      <input class="hw-input wheel-url" id="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="error">
-    </form>
-    <div class="wheel-under">
-      <p class="wheel-hint hw-small" id="hint"></p>
-      <button class="hw-btn hw-btn--quiet wheel-say-it" id="comment" type="button" aria-expanded="false" aria-controls="comment-form">Comment for the agent</button>
+      <p class="last" id="last"><span>Last command</span> <code id="last-cmd"></code></p>
+      <p class="asked" id="ask" hidden>It asked: <q id="ask-text"></q></p>
+      <form class="dialog" id="dialog" hidden>
+        <p class="head" id="dialog-by">The page asks</p>
+        <p class="page-words" id="dialog-text"></p>
+        <input class="field" id="dialog-in" type="text" aria-labelledby="dialog-by dialog-text" autocomplete="off">
+        <div class="row">
+          <button class="btn" id="dialog-no" type="button">Cancel</button>
+          <button class="btn btn-solid" id="dialog-yes" type="submit">OK</button>
+        </div>
+      </form>
+      <div class="note" id="note-box" hidden>
+        <label class="hidden" for="note">A note for the agent, sent when you hand back</label>
+        <input class="field" id="note" type="text" maxlength="2000" autocomplete="off" placeholder="A note for the agent">
+        <button class="btn" id="keep" type="button" aria-describedby="kept-why"></button>
+      </div>
+      <form class="comment" id="comment-form" hidden>
+        <label class="head" for="comment-text" id="comment-about"></label>
+        <div class="row">
+          <input class="field" id="comment-text" type="text" maxlength="2000" autocomplete="off" aria-describedby="comment-how">
+          <button class="btn" id="comment-no" type="button">Cancel</button>
+          <button class="btn btn-solid" type="submit">Leave comment</button>
+        </div>
+        <p class="small" id="comment-how">Click a part of the page to comment on it, or write about the page as a whole. The agent reads it with its next command.</p>
+      </form>
+      <p class="error" id="error" role="alert"></p>
     </div>
-    <form class="wheel-comment" id="comment-form" hidden>
-      <label class="wheel-ask-by" for="comment-text" id="comment-about"></label>
-      <div class="wheel-bar">
-        <input class="hw-input wheel-comment-text" id="comment-text" type="text" maxlength="2000" autocomplete="off" aria-describedby="comment-how">
-        <button class="hw-btn" type="submit">Leave comment</button>
-        <button class="hw-btn hw-btn--quiet" id="comment-no" type="button">Cancel</button>
+    <div class="acts">
+      <button class="key" id="take" type="button" aria-keyshortcuts="h"><span id="take-word"></span><small id="take-key">H</small></button>
+      <div class="minor">
+        <button class="btn btn-quiet" id="take-small" type="button" hidden>Take the wheel</button>
+        <button class="btn btn-quiet" id="comment" type="button" aria-expanded="false" aria-controls="comment-form" aria-keyshortcuts="c">Comment</button>
+        <button class="btn btn-quiet" id="end" type="button">End session…</button>
       </div>
-      <p class="hw-small" id="comment-how">Click a part of the page to comment on it, or write about the page as a whole. The agent reads it with its next command.</p>
-    </form>
-    <div class="wheel-stage" id="stage">
-      <div class="wheel-frame" id="frame">
-        <img id="shot" alt="" hidden>
-        <textarea class="wheel-keys" id="keys" aria-label="Live page. Your keys go to it. Press Shift and Escape to leave." aria-describedby="hint" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
-        <div class="wheel-point" id="point" hidden></div>
-        <p class="wheel-cover" id="cover"></p>
+      <div class="confirm" id="confirm" role="group" aria-labelledby="confirm-text" hidden>
+        <span id="confirm-text"></span>
+        <button class="btn" id="end-no" type="button">Keep it</button>
+        <button class="btn btn-danger" id="end-yes" type="button">End it</button>
       </div>
     </div>
   </section>
 </main>
 
-<aside class="wheel-log" id="log" aria-label="Log" hidden>
-  <section id="blocked" aria-labelledby="blocked-head" hidden>
-    <h2 class="hw-subheading" id="blocked-head">Blocked hosts</h2>
-    <ul class="wheel-hosts" id="hosts"></ul>
+<nav class="feeds" aria-label="Sessions">
+  <ul id="sessions"></ul>
+</nav>
+
+<aside class="log" id="log" aria-label="Log" hidden>
+  <section class="hosts-box" id="blocked" aria-labelledby="blocked-head" hidden>
+    <h2 class="umd" id="blocked-head">Refused hosts</h2>
+    <ul class="hosts" id="hosts"></ul>
   </section>
-  <section id="kept" aria-labelledby="kept-head" hidden>
-    <h2 class="hw-subheading" id="kept-head">Kept sign-ins</h2>
-    <p class="hw-small" id="kept-why">Any agent on this machine may use one for 30 days.</p>
-    <ul class="wheel-hosts" id="signins"></ul>
-    <button class="hw-btn wheel-keep" id="keep" type="button" aria-describedby="kept-why"></button>
+  <section class="record" aria-labelledby="log-head">
+    <h2 class="umd" id="log-head">As-run</h2>
+    <ol class="lines" id="lines" tabindex="0" aria-labelledby="log-head"></ol>
   </section>
-  <section class="wheel-record" aria-labelledby="log-head">
-    <h2 class="hw-subheading" id="log-head">Log</h2>
-    <p class="hw-small" id="reach"></p>
-    <ol class="wheel-lines" id="lines" tabindex="0" aria-labelledby="log-head"></ol>
+  <section class="kept" id="kept" aria-labelledby="kept-head" hidden>
+    <h2 class="umd" id="kept-head">Kept sign-ins</h2>
+    <p class="small" id="kept-why">Any agent on this machine may use one for 30 days.</p>
+    <ul class="hosts" id="signins"></ul>
+    <p class="small" id="kept-none">None yet. While you drive, press Keep under the page.</p>
   </section>
 </aside>
 
-<p class="hw-visually-hidden" id="live" role="status"></p>
+<footer class="legend" aria-label="Keys">
+  <span id="legend-take"><kbd>H</kbd><span id="legend-take-word">take</span></span>
+  <span><kbd>J</kbd>next that needs you</span>
+  <span><kbd>C</kbd>comment on the page</span>
+  <span class="tallies"><span><i class="sw sw-green"></i>agent drives</span><span><i class="sw sw-amber"></i>needs you</span><span><i class="sw sw-red"></i>you drive</span></span>
+</footer>
+
+<p class="hidden" id="live" role="status"></p>
 </body>
 </html>

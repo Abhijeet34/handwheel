@@ -11,7 +11,7 @@ On connect: one `state`, then the last log lines, then changes as they happen.
 - `state`: `{"sessions":[{"id","name","holder":"agent|human","ask":"","mode":"headless|headed","busy":false,"allow":["*.example.com"],"open":true,"tabs":[{"id","url","title","active","crashed"}],"last":1797202768000}],"kept":[{"host","kept":1797202768000}]}`.
   `open` is true when the session may reach any public host; `allow` is the list of hosts it was given or a person allowed.
   `dialog` is there while a page asks the person driving something: `{"kind":"alert|confirm|prompt","text","hint","tab"}`.
-  `ask` is the agent's request to the person, or empty.
+  `ask` is the agent's request to the person, or empty; `asked` is when it began to wait, and `askBy` when it stops waiting, both in Unix milliseconds.
 - `log`: `{"session","n","t","kind":"verb|blocked|note|human","text","ok","ms","host"}`.
   `text` of a `verb` is the command as the agent typed it. `host` is set on `blocked`, and on the `human` line that allows it.
 
@@ -21,11 +21,17 @@ On connect: one `state`, then the last log lines, then changes as they happen.
 
 - `frame`: `{"jpg":"<base64>","w":1280,"h":720}`; `w` and `h` are the page's CSS pixels, the space input coordinates use.
 
+## `GET ui/thumb?session=<id>`
+
+A JPEG still of the session's page, for the list of sessions, or 204 when it has none yet.
+A still is taken at most every two seconds; while someone watches the session it is the last live frame.
+Taking one never resizes the page.
+
 ## `POST ui/do`
 
 JSON body, answered `{"ok":true}` or `{"ok":false,"error":"..."}`.
 
-- `{"session","do":"take"}`, `"handback"`, `"end"`
+- `{"session","do":"take"}`, `"handback"`, `"end"`; a `handback` may carry `"text"`, which the agent reads with its next result, as a comment
 - `{"session","do":"allow","host":"api.example.com:443","why"}`; `why` is the reason shown, and a host since refused for another reason is not allowed
 - `{"session","do":"point","x","y"}` answers `{"ok":true,"ref":"e3","name":"<button> \"Go\""}`: the part of the page there
 - `{"session","do":"comment","ref","name","text"}` gives the agent the person's words with its next result; an empty `ref` is the page as a whole

@@ -37,15 +37,13 @@ function say(text) {
 function hostOf(url) {
   try { return new URL(url).host || url; } catch { return url; }
 }
-// The console is often a tab behind others, so its icon says what the band would: a
-// yellow disc asks for you, a full one is you driving, a ring is the agent.
-const ICONS = {
-  ask: '<circle cx="16" cy="16" r="13" fill="#ffdd00" stroke="#1a1917" stroke-width="4"/>',
-  you: '<circle cx="16" cy="16" r="13" fill="#1a1917" stroke="#fcfbf8" stroke-width="3"/>',
-  agent: '<circle cx="16" cy="16" r="11" fill="none" stroke="#85827a" stroke-width="5"/>',
-};
+// The console is often a tab behind others, so its icon carries the tally: the mark's leg
+// is amber when an agent needs you, red while you drive, green while agents drive.
+const LEG = { ask: "#ffb21a", you: "#ff4a3d", agent: "#1fd36f" };
 function drawIcon(which) {
-  const svg = which ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${ICONS[which]}</svg>` : "";
+  const svg = which ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="48" fill="#0c0c0e"/>'
+    + '<rect x="48" y="16" width="48" height="224" rx="12" fill="#ecebe8"/><path d="M70 88L182 82A30 30 0 1 1 182 142L70 136A24 24 0 0 1 70 88Z" fill="#ecebe8"/>'
+    + `<rect x="160" y="118" width="48" height="122" rx="12" fill="${LEG[which]}"/></svg>` : "";
   const href = svg ? "data:image/svg+xml," + encodeURIComponent(svg) : "data:,";
   if ($("icon").getAttribute("href") !== href) $("icon").setAttribute("href", href);
 }
@@ -111,13 +109,36 @@ async function drain() {
 
 /* ---------- drawing ---------- */
 
+// How long something has been idle, or nothing for under a minute.
+const idle = (ms) => (Date.now() - ms < 60000 ? "Idle" : `Idle ${since(ms)}`);
+// How long ago, in the words a glance takes in.
+function since(ms) {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+// Who needs a hand first: the longest wait, then a hand on it, then work, then rest.
+function need(s) {
+  if (s.ask && s.holder !== "human") return [0, s.asked || 0];
+  if (s.holder === "human") return [1, 0];
+  if (refused(s).length) return [2, 0];
+  return [s.busy ? 3 : 4, 0];
+}
+const byNeed = (a, b) => need(a)[0] - need(b)[0] || need(a)[1] - need(b)[1] || (a.name || a.id).localeCompare(b.name || b.id);
+// A feed's tally: amber wants a person, red has one, green an agent at work, off at rest.
+function tally(s) {
+  if (!online) return "off";
+  if (s.holder === "human") return "red";
+  if ((s.ask && s.holder !== "human") || refused(s).length) return "amber";
+  return s.busy ? "green" : "off";
+}
+
 function holderWord(s) {
   if (!online) return "Not known";
   if (s.holder === "human") return "You are driving";
-  if (s.ask) return "Waiting for you";
+  if (s.ask) return s.askBy ? `Asks you, ${left(s.askBy)} left` : `Asks you, ${since(s.asked || Date.now())}`;
   const n = refused(s).length;
-  if (n) return `${n} ${n === 1 ? "host" : "hosts"} blocked`;
-  return s.busy ? "Agent, working" : "Agent, idle";
+  if (n) return `Refused ${n === 1 ? "a host" : `${n} hosts`}`;
+  return s.busy ? "Agent drives" : s.last ? idle(s.last) : "Idle";
 }
 
 // Rows are updated in place, keyed by id, so a state that arrives while someone is
@@ -141,38 +162,48 @@ function keyed(parent, items, make, update) {
 function drawRail() {
   keyed($("sessions"), sessions, () => {
     const li = el("li");
-    const a = el("a", "hw-nav-item wheel-session");
-    a.append(el("span"), el("span", "wheel-session-state"));
+    const a = el("a", "feed");
+    const pic = el("span", "thumb");
+    const img = el("img");
+    img.alt = "";
+    img.hidden = true;
+    img.addEventListener("load", () => { img.hidden = false; });
+    pic.append(img);
+    const words = el("span");
+    words.append(el("span", "feed-name"), el("span", "feed-state"), el("code", "feed-cmd"));
+    pic.append(el("span", "slot"));
+    a.append(pic, words);
     li.append(a);
     return li;
   }, (li, s) => {
     const a = li.firstChild;
+    a.dataset.tally = tally(s);
+    const n = sessions.indexOf(s) + 1;
+    setText(a.querySelector(".slot"), n < 10 ? String(n) : "");
+    if (n < 10) a.setAttribute("aria-keyshortcuts", String(n));
     a.href = "#" + encodeURIComponent(s.id);
     if (s.id === picked) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
-    setText(a.children[0], s.name || s.id);
-    a.children[0].title = s.name || s.id;
-    setText(a.children[1], holderWord(s));
-    a.children[1].toggleAttribute("data-asks", Boolean(s.ask) && s.holder !== "human");
+    setText(a.querySelector(".feed-name"), s.name || s.id);
+    a.title = s.name || s.id;
+    setText(a.querySelector(".feed-state"), holderWord(s));
+    const verb = (logs.get(s.id) || []).findLast((l) => l.kind === "verb");
+    setText(a.querySelector(".feed-cmd"), verb ? verb.text : "");
   });
-  const asks = sessions.filter((s) => s.ask && s.holder !== "human");
+  const asks = sessions.filter((s) => (s.ask && s.holder !== "human") || refused(s).length);
   if (moved && sessions.length) {
     moved = false;
     $("sessions").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  setText($("waiting"), asks.length ? `${asks.length} waiting for you` : "");
+  setText($("waiting"), asks.length ? `${asks.length} ${asks.length === 1 ? "needs" : "need"} you` : "");
   $("waiting").hidden = !asks.length;
   if (asks.length) $("waiting").href = "#" + encodeURIComponent((asks.find((s) => s.id !== picked) || asks[0]).id);
+  const you = online ? sessions.filter((s) => s.holder === "human") : [];
+  setText($("driving"), you.length === 1 ? `You drive ${you[0].name || you[0].id}` : you.length ? `You drive ${you.length} sessions` : "");
+  $("driving").hidden = !you.length;
+  $("hoststate").replaceChildren("host ", el("b", "", online ? "up" : closed ? "closed" : "not answering"), `, ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`);
 }
 
-function aboutText(s) {
-  const name = s.name || s.id;
-  const where = s.mode === "headed" ? "in its own window" : "with no window of its own";
-  if (s.holder === "human") return `${name}, ${where}. The agent waits until you hand back.`;
-  if (s.ask && s.holder !== "human") return `${name}, ${where}. Waiting for you.`;
-  if (s.busy) return `${name}, ${where}. Working now.`;
-  return `${name}, ${where}. ${s.last ? "Idle since " + clock(s.last) + "." : "No command yet."}`;
-}
 
 function draw() {
   const s = closed ? undefined : current();
@@ -182,6 +213,7 @@ function draw() {
   document.body.dataset.holder = s && online ? s.holder : "";
   $("offline").hidden = online || !heard || closed;
   for (const id of ["band", "page", "log"]) $(id).hidden = !s;
+  document.querySelector(".legend").hidden = !s;
   $("empty").hidden = Boolean(s) || (heard && !online && !closed);
   if (heard) {
     setText($("empty-title"), closed ? "This console has closed" : "No sessions open");
@@ -197,15 +229,54 @@ function draw() {
   }
 
   const human = s.holder === "human";
+  const name = s.name || s.id;
   const sentence = !online ? "Connection lost" : human ? "You are driving" : s.ask ? "Agent is waiting for you" : "Agent is driving";
-  const asking = sessions.filter((x) => x.ask && x.holder !== "human").length;
-  document.title = `${asking ? `(${asking}) ` : ""}${sentence}: ${s.name || s.id}`;
-  drawIcon(!online ? "" : asking ? "ask" : human ? "you" : "agent");
-  setText($("holder"), sentence);
-  setText($("about"), online ? aboutText(s) : `${human ? "You were" : "The agent was"} driving ${s.name || s.id}.`);
-  setText($("take"), human ? "Hand it back" : "Take the wheel");
-  $("take").disabled = $("end").disabled = $("end-yes").disabled = !online;
-  $("ask").hidden = !s.ask;
+  // What the agent wants is the headline while it waits; whose words they are, the line above.
+  const asking = online && !human && s.ask;
+  const waiting = sessions.filter((x) => x.ask && x.holder !== "human").length;
+  document.title = `${waiting ? `(${waiting}) ` : ""}${sentence}: ${name}`;
+  drawIcon(!online ? "" : sessions.some((x) => x.holder === "human") ? "you" : waiting ? "ask" : "agent");
+  const barred = refused(s);
+  document.body.dataset.tally = !online ? "" : human ? "red" : asking || barred.length ? "amber" : s.busy ? "green" : "";
+  document.body.toggleAttribute("data-asking", Boolean(asking));
+  document.body.toggleAttribute("data-quiet", online && !human && !asking && !barred.length);
+  setText($("about"), !online ? `${human ? "You were" : "The agent was"} driving ${name}` : !$("comment-form").hidden ? "Comment for the agent" : human ? "When you are done"
+    : asking ? `${name} asks you` : barred.length ? `${name} refused ${barred.length === 1 ? "a host" : `${barred.length} hosts`}`
+    : s.busy ? `${name}: agent drives` : `${name}: ${(s.last ? idle(s.last) : "Idle").toLowerCase()}`);
+  if (asking) $("holder").replaceChildren(el("q", "", s.ask));
+  else setText($("holder"), "");
+  const first = !human && online ? barred[barred.length - 1] : null;
+  $("allow-box").hidden = !first;
+  if (first) {
+    setText($("allow-host"), first.id);
+    setText($("allow-why"), first.why);
+    $("allow-here").dataset.host = first.id;
+    $("allow-here").dataset.why = first.reason;
+    setText($("allow-here"), `Allow ${first.id}`);
+  }
+  drawLeft(s);
+  setText($("reach"), `${s.mode === "headed" ? "In a window of its own" : "Private to this console"}. Network: ${s.open ? `any public host${s.allow.length ? `, and ${s.allow.join(", ")}` : ""}` : s.allow.length ? `only ${s.allow.join(", ")}` : "none until you allow a host"}`);
+  setText($("lab-name"), human ? `You drive ${name}` : name);
+  document.querySelector(".lab").toggleAttribute("data-clock", Boolean(asking && s.askBy));
+  setText($("lab-state"), !online ? "not known" : human ? "agent paused" : asking ? ""
+    : barred.length ? "refused a host" : s.busy ? "agent drives" : (s.last ? idle(s.last) : "Idle").toLowerCase());
+  const allowing = !human && online && !asking && barred.length > 0;
+  document.body.toggleAttribute("data-allowing", allowing);
+  setText($("take-word"), human ? "Hand back" : allowing ? "Allow" : "Take");
+  setText($("take-key"), human ? "Shift Esc, H" : allowing ? "A" : "H");
+  $("take").setAttribute("aria-label", human ? "Hand it back" : allowing ? `Allow ${barred[barred.length - 1].id}` : "Take the wheel");
+  $("take").setAttribute("aria-keyshortcuts", allowing ? "a" : "h");
+  $("take-small").hidden = !allowing;
+  $("blocked").hidden = barred.length < 2;
+  $("note-box").hidden = !human || !online;
+  if (!human) $("note").value = "";
+  // What the agent did last, so whoever takes over knows where it stopped.
+  const verb = (logs.get(s.id) || []).findLast((l) => l.kind === "verb");
+  $("last").hidden = !verb || !online || asking || human;
+  setText($("last-cmd"), verb ? verb.text : "");
+  $("take").disabled = !online || !$("confirm").hidden;
+  $("end").disabled = $("end-yes").disabled = !online;
+  $("ask").hidden = !s.ask || !human; // while it waits, the ask is the headline
   setText($("ask-text"), s.ask || "");
 
   drawDialog(s);
@@ -213,7 +284,7 @@ function draw() {
   const tab = activeTab(s);
   $("tabs").hidden = s.tabs.length < 2;
   keyed($("tabs"), s.tabs, (t) => {
-    const b = el("button", "hw-tab wheel-tab");
+    const b = el("button", "tab");
     b.type = "button";
     b.addEventListener("click", () => send({ session: picked, do: "tab", tab: t.id }));
     return b;
@@ -248,9 +319,6 @@ function draw() {
   setText($("cover"), cover);
   $("shot").alt = tab ? `Live picture of ${tab.title || tab.url}` : "";
 
-  setText($("reach"), s.open
-    ? `May reach any public host${s.allow.length ? `, and ${s.allow.join(", ")}` : ""}.`
-    : s.allow.length ? `May reach only ${s.allow.join(", ")}.` : "May reach no host until you allow one.");
   drawBlocked(s);
   drawKept(s);
   if (tail) {
@@ -299,11 +367,12 @@ function drawHint() {
   const to = s && activeTab(s)?.url;
   const barred = s && refused(s).some((h) => h.id.replace(/:\d+$/, "") === hostOf(to || "").replace(/:\d+$/, ""));
   const want = !mine() ? "" : focused ? "in" : barred ? "barred" : "out";
+  setText($("legend-take-word"), want === "in" ? "Shift Esc, then H: hand back" : mine() ? "hand back" : "take");
   if (hint.dataset.want === want) return;
   hint.dataset.want = want;
   hint.replaceChildren();
   if (want === "in") {
-    hint.append("Your keys go to the page. ", el("kbd", "hw-kbd", "Shift"), " ", el("kbd", "hw-kbd", "Esc"), " brings them back here.");
+    hint.append("Your keys go to the page. ", el("kbd", "", "Shift"), " ", el("kbd", "", "Esc"), " brings them back here.");
   } else if (want === "barred") {
     hint.append("This host is blocked for this session. Press Allow beside its name, then Reload.");
   } else if (want === "out") {
@@ -311,18 +380,36 @@ function drawHint() {
   }
 }
 
+function left(by) {
+  const ms = Math.max(0, by - Date.now());
+  return `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+}
+// How long the agent will still wait, when it set a limit: the gallery's clock, on the
+// monitor's label, with the time left drained along its top edge.
+function drawLeft(s) {
+  const by = online && s.holder !== "human" && s.ask ? s.askBy : 0;
+  $("clock").hidden = $("left").hidden = !by;
+  document.body.toggleAttribute("data-late", Boolean(by) && by - Date.now() < 60000);
+  if (!by) return;
+  setText($("clock"), left(by));
+  const whole = by - (s.asked || by);
+  $("drain").style.width = whole > 0 ? `${Math.max(0, (by - Date.now()) / whole * 100)}%` : "0";
+  setText($("left"), "Then the agent is told you did not answer.");
+}
+setInterval(() => { const s = current(); if (s) drawLeft(s); if (sessions.some((x) => x.askBy)) drawRail(); }, 1000);
+
 /* ---------- log ---------- */
 
 const refused = (s) => [...(blocked.get(s.id)?.values() || [])];
 
 function drawBlocked(s) {
   const hosts = refused(s);
-  $("blocked").hidden = !hosts.length;
+  $("blocked").hidden = hosts.length < 2; // one is answered on the desk
   keyed($("hosts"), hosts, (h) => {
-    const li = el("li", "wheel-host");
+    const li = el("li", "host");
     const what = el("div");
-    what.append(el("span", "wheel-host-name", h.id), el("span", "wheel-host-why"));
-    const b = el("button", "hw-btn", "Allow");
+    what.append(el("span", "host-name", h.id), el("span", "host-why"));
+    const b = el("button", "btn", "Allow");
     b.type = "button";
     b.setAttribute("aria-label", `Allow ${h.id}`);
     b.addEventListener("click", async () => {
@@ -337,20 +424,30 @@ function drawBlocked(s) {
     return li;
   }, (li, h) => {
     li.querySelector("button").disabled = !online;
-    setText(li.querySelector(".wheel-host-why"), `${h.why}, ${clock(h.t)}`);
+    setText(li.querySelector(".host-why"), `${h.why}, ${clock(h.t)}`);
   });
 }
+
+$("take-small").addEventListener("click", () => send({ session: picked, do: "take" }));
+$("allow-here").addEventListener("click", async () => {
+  const b = $("allow-here");
+  b.disabled = true;
+  const ok = await send({ session: picked, do: "allow", host: b.dataset.host, why: b.dataset.why });
+  b.disabled = false;
+  if (ok) say(`Allowed ${b.dataset.host}`);
+});
 
 let kept = [];
 function drawKept(s) {
   const site = hostOf(activeTab(s)?.url || "").replace(/^www\./, "");
   const can = mine() && site && site !== "about:blank";
-  $("kept").hidden = !kept.length && !can;
+  $("kept").hidden = false;
+  $("kept-none").hidden = kept.length > 0;
   keyed($("signins"), kept.map((k) => ({ ...k, id: k.host })), (k) => {
-    const li = el("li", "wheel-host wheel-host--kept");
+    const li = el("li", "host");
     const what = el("div");
-    what.append(el("span", "wheel-host-name", k.host), el("span", "wheel-host-why"));
-    const b = el("button", "hw-btn", "Forget");
+    what.append(el("span", "host-name", k.host), el("span", "host-why"));
+    const b = el("button", "btn", "Forget");
     b.type = "button";
     b.setAttribute("aria-label", `Forget the sign-in for ${k.host}`);
     b.addEventListener("click", async () => {
@@ -363,16 +460,29 @@ function drawKept(s) {
   }, (li, k) => {
     li.querySelector("button").disabled = !online;
     const until = new Date(k.kept + 30 * 864e5).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
-    setText(li.querySelector(".wheel-host-why"), `Until ${until}`);
+    setText(li.querySelector(".host-why"), `Until ${until}`);
   });
   $("keep").hidden = !can;
   $("keep").dataset.site = site;
-  setText($("keep"), `${kept.some((k) => k.host === site) ? "Update" : "Keep"} the sign-in for ${site}`);
+  const verb = kept.some((k) => k.host === site) ? "Update" : "Keep";
+  setText($("keep"), keepArmed ? `${verb} it: any agent here may use it for 30 days` : `${verb} the sign-in for ${site}`);
+  $("keep").classList.toggle("btn-armed", Boolean(keepArmed));
 }
+let keepArmed = 0;
 $("keep").addEventListener("click", async () => {
+  const site = $("keep").dataset.site;
+  if (!keepArmed) {
+    keepArmed = setTimeout(() => { keepArmed = 0; draw(); }, 8000);
+    draw();
+    say(`Any agent on this machine may use the sign-in for ${site} for 30 days. Press again to keep it.`);
+    return;
+  }
+  clearTimeout(keepArmed);
+  keepArmed = 0;
   $("keep").disabled = true;
-  if (await send({ session: picked, do: "keep", host: $("keep").dataset.site })) say("Kept.");
+  if (await send({ session: picked, do: "keep", host: site })) say("Kept.");
   $("keep").disabled = false;
+  draw();
 });
 
 function lineText(l) {
@@ -381,14 +491,14 @@ function lineText(l) {
 }
 
 function lineNode(l) {
-  const li = el("li", "wheel-line");
+  const li = el("li", "line");
   li.dataset.kind = l.kind;
   let end = "";
   if (l.kind === "blocked") end = "blocked";
   else if (l.ok === false) { end = "failed"; li.dataset.bad = ""; }
   else if (l.kind === "verb" && l.ms !== undefined) end = `${l.ms} ms`;
-  li.append(el("span", "wheel-line-t", clock(l.t)),
-    el("span", "wheel-line-text", lineText(l)), el("span", "wheel-line-end", end));
+  li.append(el("span", "line-t", clock(l.t)),
+    el("span", "line-text", lineText(l)), el("span", "line-end", end));
   return li;
 }
 
@@ -413,6 +523,11 @@ function addLine(l) {
     hosts.delete(l.host); // newest last, so the cut below drops the oldest
     hosts.set(l.host, { id: l.host, reason: why, why: why.charAt(0).toUpperCase() + why.slice(1), t: l.t });
     if (hosts.size > KEEP) hosts.delete(hosts.keys().next().value);
+  }
+  if (l.kind === "verb" && heard) {
+    const a = $("sessions").querySelector(`[data-key="${CSS.escape(l.session)}"] .feed`);
+    a?.toggleAttribute("data-flash", true);
+    setTimeout(() => a?.removeAttribute("data-flash"), 300);
   }
   if (l.kind === "blocked" && heard && l.t > opened) {
     say(`${l.session}: blocked ${l.host}`);
@@ -460,7 +575,7 @@ function watchFrames() {
     if (f.w !== frames.w || f.h !== frames.h) {
       frames.w = f.w;
       frames.h = f.h;
-      $("frame").style.setProperty("--wheel-ratio", String(f.w / f.h));
+      $("unit").style.setProperty("--ratio", String(f.w / f.h));
     }
     $("shot").src = "data:image/jpeg;base64," + f.jpg;
     if (frames.waiting) {
@@ -555,18 +670,21 @@ function finish() {
 /* ---------- taking the wheel ---------- */
 
 $("take").addEventListener("click", async () => {
+  if (document.body.hasAttribute("data-allowing")) return $("allow-here").click();
   const taking = current()?.holder !== "human";
   releaseKeys();
-  await send({ session: picked, do: taking ? "take" : "handback" });
+  await send({ session: picked, do: taking ? "take" : "handback", text: taking ? "" : $("note").value });
 });
 
 function endConfirm(open) {
   $("confirm").hidden = !open;
-  $("take").hidden = $("end").hidden = open;
+  document.querySelector(".minor").hidden = open;
+  $("take").disabled = open || !online;
+  $("legend-take").hidden = open;
 }
 $("end").addEventListener("click", () => {
   const s = current();
-  setText($("confirm-text"), `End ${s.name || s.id}? Its tabs and sign-ins are discarded.`);
+  setText($("confirm-text"), `End ${s.name || s.id}? Its tabs are closed.`);
   endConfirm(true); $("end-no").focus();
 });
 $("end-no").addEventListener("click", () => { endConfirm(false); $("end").focus(); });
@@ -604,22 +722,33 @@ $("url").addEventListener("blur", () => {
 
 /* ---------- a comment for the agent ---------- */
 
+// A part as a person calls it: the host names it by tag and the page's own words, which
+// stay as the page wrote them.
+const PARTS = { a: "link", button: "button", input: "field", textarea: "text box", select: "list", img: "image", fieldset: "group", form: "form", label: "label", h1: "heading", h2: "heading", h3: "heading", li: "item", p: "paragraph", td: "cell", th: "column head" };
+function partName(name) {
+  const m = /^<([a-z0-9-]+)[^>]*>\s*(.*)$/is.exec(name || "");
+  if (!m) return name;
+  return `the ${PARTS[m[1].toLowerCase()] || m[1].toLowerCase()}${m[2] ? ` ${m[2]}` : ""}`;
+}
 // The part of the page it is about, or nothing for the page as a whole.
 let about = null;
 function drawAbout() {
-  setText($("comment-about"), about ? `About ${about.name}` : "About the page");
+  setText($("comment-about"), about ? `About ${partName(about.name)}` : "About the page as a whole");
   $("point").replaceChildren();
   if (!about) return;
-  const pin = el("span", "wheel-pin");
-  pin.style.left = `${about.x / frames.w * 100}%`;
-  pin.style.top = `${about.y / frames.h * 100}%`;
-  $("point").append(pin);
+  // on the picture's edges, level with the part: a mark inside could be the page's own
+  const x = el("span", "pin-x");
+  x.style.left = `${about.x / frames.w * 100}%`;
+  const y = el("span", "pin-y");
+  y.style.top = `${about.y / frames.h * 100}%`;
+  $("point").append(x, y);
 }
 function commenting(open) {
   if (open) releaseKeys();
   about = null;
   drawAbout();
   $("comment-form").hidden = $("point").hidden = !open;
+  draw();
   $("comment").setAttribute("aria-expanded", String(open));
   if (!open) $("comment-text").value = "";
 }
@@ -751,11 +880,25 @@ keys.addEventListener("blur", () => { releaseKeys(); drawHint(); });
 
 document.addEventListener("visibilitychange", watchFrames);
 
+
+// H takes or hands back, J goes to the next session that needs you, C comments. Never
+// while typing, and never while the keys go to the page.
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  const k = e.key.toLowerCase();
+  if (k === "h" && !$("take").disabled && !$("band").hidden) { e.preventDefault(); $("take").click(); }
+  else if (k === "j" && !$("waiting").hidden) { e.preventDefault(); $("waiting").click(); }
+  else if (k === "c" && !$("comment").disabled && !$("band").hidden) { e.preventDefault(); $("comment").click(); }
+  else if (k === "a" && document.body.hasAttribute("data-allowing")) { e.preventDefault(); $("allow-here").click(); }
+  else if (/^[1-9]$/.test(k) && sessions[+k - 1]) { e.preventDefault(); location.replace("#" + encodeURIComponent(sessions[+k - 1].id)); }
+});
+
 // In place, so the tab has no history of its own: a browser lets only such a tab
 // close itself, which this one does when its host stops.
 addEventListener("click", (e) => {
   const a = e.target.closest?.('a[href^="#"]');
-  if (!a || a.classList.contains("wheel-skip") || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  if (!a || a.classList.contains("skip") || e.metaKey || e.ctrlKey || e.shiftKey) return;
   e.preventDefault();
   location.replace(a.href);
 });
@@ -769,3 +912,14 @@ addEventListener("hashchange", () => {
 });
 
 connect();
+// A still of each session's page, so the one that needs you is seen as well as read.
+function thumbs() {
+  if (document.hidden || !online) return;
+  for (const a of $("sessions").querySelectorAll(".feed")) {
+    const id = decodeURIComponent(a.hash.slice(1));
+    a.querySelector("img").src = `ui/thumb?session=${encodeURIComponent(id)}&t=${Date.now()}`;
+  }
+}
+setInterval(thumbs, 4000);
+setTimeout(thumbs, 500);
+setInterval(() => { if (sessions.some((s) => s.ask)) draw(); }, 30000); // the waits in the rail grow

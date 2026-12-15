@@ -1,129 +1,80 @@
-# Console design plan
+# Console design
 
 ## Brief
 
 - Audience: one person running several coding agents on one Mac, glancing over from other work.
 - The one job: say who is driving each browser, and let the person take over or decide in one step.
-- Constraints: static files on loopback, no build, no dependency, a `default-src 'self'` policy, the Halderworks design system.
+- Constraints: static files on loopback, no build, no dependency, a `default-src 'self'` policy, no outside design system.
 - Content is hostile: titles, URLs, log text and requests come from web pages, so each is shown as plain text and attributed.
-- Success signal: from two metres, a person names who is driving in under a second; from the keyboard, they take it and give it back without a mouse.
+- Success signal: from two metres, a person names who is driving in under a second; from the keyboard, they take it and give it back with one key.
 - Out of scope: driving the agent, editing its commands, attaching to the everyday browser.
 
 ## Insight
 
 A browser an agent drives has two possible hands on it, and they must never both be on it.
-Powered valves and machine tools solved this with a handwheel: engaging it disconnects the motor, so one look at the machine says whether a person or the motor is turning it.
-Other tools show a video of the agent's browser and leave the question of control to a small badge.
-Here control is the subject and the video is the evidence.
+A television gallery solved the same problem for cameras: many feeds are watched at once, one is on the programme monitor, and a coloured tally light on each says which is live.
+The director takes a camera with one key.
+Here the agents are the feeds, and taking the wheel is the take.
 
-## Territories
+## The rules
 
-### 1. The interlock (recommended, taken)
+1. Every session is a feed with a tally: green while an agent works, amber when one needs you (it asks, or it was refused a host), red while you drive, dark at rest.
+   The programme monitor's edge is its tally, and so is the label under it.
+2. Above the label is the page's; below it, on the desk, is the console's: the agent's request, the page's dialogs, your comment and your note.
+   Nothing the console says is drawn over the picture, because a page can paint anything inside its own frame.
+   A comment's target is marked on the picture's edges, level with the part.
+3. One key moves control, in the same place in every state: TAKE, amber when the agent asks, and HAND BACK, red, while you drive. H presses it.
+4. A page's words are set quieter than the agent's, inset and in quotes, so a page cannot speak in the agent's voice. Text a page may have written is never set in capitals.
+5. The command history is the as-run log: each line at the time it ran, the request in amber, your turn in red.
+6. A countdown says how long the agent will still wait, and what happens then.
 
-The screen states who is driving in one sentence, and the whole band changes hands with it: paper while the agent drives, solid ink while you do.
+## Composition
 
-- From the handwheel itself: engaging one drive disengages the other, and the machine shows which.
-- From [Teenage Engineering](https://teenage.engineering): a mode you read from the object's surface, not from an indicator lamp.
-- From the house toast: ink as the surface that means "now", in both themes.
-- Risk: a large sentence takes height from the page view; it must shrink on a phone.
-- No wheel is drawn: the interlock is borrowed, not the object.
+- 1440 px: the programme monitor and its desk on the left, the other feeds and the as-run log on the right (372 px), a key line along the bottom.
+- The monitor is as large as the column allows and keeps the page's own proportions; its label hangs under it.
+- A phone: the feeds become a strip at the top, then the monitor, the desk and the log, one under the other, with 44 px targets.
+- The console is dark, like a gallery, whatever the system's theme: the pages are the light in it.
 
-### 2. The transcript
+## Type and colour
 
-The log is the page: each command a line, the screenshot it produced beside it.
-
-- From [The Pudding](https://pudding.cool): the record gives the layout.
-- From a court transcript: numbered lines, nothing paraphrased.
-- From [Are.na](https://www.are.na): content structure as the design.
-- Risk: excellent afterwards, slow during; the live question is answered last.
-
-### 3. The wall
-
-Every session's live page at once, like a security desk.
-
-- From a broadcast gallery: many feeds, one of them live.
-- From [Bloomberg Graphics](https://www.bloomberg.com/graphics): density without loss of precision.
-- From [Raycast](https://www.raycast.com): the product itself as the picture.
-- Risk: one frame stream a session, and no thumbnail is large enough to act on.
-
-Recommendation: the interlock, because it answers the one job before anything is read.
-The owner told us to proceed on 2026-12-14, so it is taken without a separate choice.
-
-## Narrative
-
-1. Band: who is driving, the agent's request if it has one, and the one action. Sparse, wide.
-2. Page: tabs, address and the live view. The evidence, as large as the window allows.
-3. Log: hosts waiting for a decision, then the commands exactly as typed. Dense, narrow.
-4. Rail: every session with its holder in a word. Dense, intimate.
-
-On a phone the order is rail (one line), band, page, log.
-
-## Art direction
-
-- Type voice: Archivo for the sentence at the house `3xl` step, 2.4 to 3.6 times the body; IBM Plex Mono only for commands, hosts and addresses. The move to remember is the sentence itself.
-- Colour: ink and paper. Yellow marks only the words the agent addresses to you. Amber marks a blocked host, red a failure. No accent field.
-- Composition: rail, stage, log at `--hw-rail`, the rest, `--hw-panel-w`. The focal point is the sentence, then the page.
-- Imagery: only the real page.
-- Motion: hand over, 200 ms of background colour on the band. Nothing else moves; frames are a live signal.
-- Signature: the band and the page's edge turning to ink when you take the wheel.
-
-## System
-
-House tokens only, through `ui/hw/`.
-The product's own names are compositions: `--wheel-edge` is `--hw-space-8`.
-Components used: button, badge, callout, text field, code, empty state, inline confirm, keycap, navigation item.
-
-## Pre-code proof
-
-- 375 px: one line of sessions, the sentence on one or two lines, the button full width, then the page at full width, then the log.
-- 1440 px: rail 248, page about 800, log 352; sentence and button on one line above the page.
-- 2560 px: the same three columns; the page takes the gain and stops at the height of the window.
-- Trace: the band states control, the page shows it, the log proves it, the rail repeats the first word for every session.
-- Swap: another tool's name on this screen would promise a handover its product does not have.
-- Defaults: the dark theme is the house's; mono is used for commands and hosts only; no pulsing dot, kicker, card grid or glow.
+- System fonts only, so there is nothing to ship or license: DIN Condensed for tally labels, the key and the pills, as on a gallery's monitor labels; the system sans for sentences; the system mono for commands, hosts and times.
+- Colour is spent only on the three tally states. White text on the red fill measures 5.1:1; the faintest grey on the panel 4.9:1.
 
 ## Words
 
-- "Agent is driving", "Agent is waiting for you", "You are driving".
-- "Take the wheel", "Hand it back".
-- A request is introduced by "The agent asks", and a page's question by "The page at example.com asks", so a page's words cannot pass for the console's or for another site's.
+- "Take" and "Hand back" on the key; "checkout asks you", "When you are done", "checkout was refused a host" over the desk.
+- "08:57 left, then the agent is told you did not answer."
+- A page's question is introduced by "The page at example.com asks".
 
-## What the critique changed
+## How it was chosen
 
-Rendered at 375, 1440 and 2560 px in both themes on 2026-12-14, by its maker, then by an independent design review that saw only the concept, this plan and the screenshots.
+On 2026-12-15 the owner rejected two passes as generic.
+Three directions were drawn at full fidelity: agents as collaborators with cursors, this gallery, and a terminal-style console.
+A blind review ranked the gallery first for originality and for clarity of who controls the browser, and asked for five changes, all made:
 
-- A hidden tab strip moved the page view into the wrong row; each row is now placed explicitly.
-- "Hand it back" was an outline on ink; it is the solid action now.
-- The page edge disappeared around a white page in the dark theme; a hairline gap separates them.
-- The keyboard hint grew when the page took focus and moved the page under the pointer; it keeps one height.
-- With the host gone the band still said who was driving; it says "Connection lost" and who was.
-- A blocked host left the screen when 500 later lines pushed it out of the log; decisions are kept apart.
-- The sentence said "Agent is driving" while the agent was stuck waiting for you; it now says "Agent is waiting for you".
-  It does not also follow working and idle, because that would change the headline on every command; the line under it does.
-- On a phone the rail hid the selected session; the sessions have their own line now.
-- A request in another session was small bold text; it carries the yellow mark.
-- The sentence stopped growing at 1440 px and the button drifted 1,270 px away from it at 2560 px; both are fixed from 1920 px up.
-- "End session" gained an outline next to "Hand it back"; it stays quiet, and further away.
-- When the host stopped, the page said "No sessions open" and retried an address that could never answer; it now says the console has closed and how to open the next.
+- One key, not a pair of buttons, a key and a fader that all said the same thing.
+- "On air" and red mean only you.
+- The browser's own back, forward, reload and tabs sit inside the frame while you drive.
+- No placeholder feed and no letterbox bars.
+- Condensed capitals only for labels, never for sentences.
 
-A second test, by someone using the console with a keyboard, at seven window sizes and with 13 sessions, found 14 more faults; all are fixed.
-The ones that changed the design:
+Rendered from a real host in every state, the build then fixed: a red too light for white text, a grey too faint for times, a refused host that did not light its feed, a comment label that set the page's words in capitals, and log lines broken mid-word.
 
-- A tab opened behind another was never drawn, so its picture never came; the tab in use is now the one its window shows.
-- Columns kept to the window even when it was too short, and the picture shrank to nothing; they do so only from 80 em wide and 45 em tall, and the picture has a floor.
-- Widths were in pixels, so large text broke the columns; they are in em.
-- A host blocked in another session was silent; the rail says so now. It is not counted as "waiting for you", because most blocked hosts are trackers.
-- Ending a session showed the next one without a word; the page names both, and the question names the session it would end.
+A critique by a second model on 2026-12-15 found the tally had no range: an idle agent was as loud as an alarm, and nothing moved.
+It changed:
 
-A third look on 2026-12-14, at every state in both themes, changed three things:
+- Green lights only while an agent is working, and flashes its feed with each command; an agent at rest leaves its feed dark.
+- The countdown is the gallery's clock, in large figures on the monitor's label, with the time left draining along its top edge; in the last minute the edge pulses, or holds still for reduced motion.
+- Feeds keep their slot in the order they opened, numbered 1 to 9, and those keys cut to them; J still jumps to the next that needs you.
+- The key latches down while you drive. When a host is refused, the key itself is ALLOW (A), and taking the wheel moves to the small row.
+- The address bar is always in place, so the picture keeps its size when you take the wheel; a 12 px bezel on the left carries a comment's mark.
+- A comment names its target in words ("the group “Pizza Toppings”"), and the end question takes the place of its own button.
+- Before any session the gallery keeps a dark monitor with the words on it.
 
-- A blocked host said "Blocked 1 time" however often it was tried, because the host reports each once.
-  It now gives the reason, which is what decides: a private network address is another matter than a name left off the list.
-- The console is often a tab behind others, and its icon was blank.
-  A yellow disc now asks for you, a full one is you driving, and a ring is the agent.
-- A page's question did not say which site asked, and it can come from a tab that is not in view.
+A still is never taken with a clip or a scale: either makes the browser resize the page for the shot, which the page would see and the live picture carried as a quarter-size frame.
 
 ## Known limits
 
 - The live page is a picture, so a screen reader cannot read it through the console.
 - Two people with the console open share one wheel, and either can take it.
+- DIN Condensed ships with macOS; elsewhere the labels fall back to Arial Narrow or Roboto Condensed.

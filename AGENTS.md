@@ -49,4 +49,4 @@ After changing what an agent reads (help, errors, `snap`), run the [evals](evals
 - The client reads and writes the agent's files, never the host: the host has more rights than the agent that calls it.
 - A ref is never reused and an ambiguous target is refused, so a stale command cannot act on the wrong thing.
 - A test drives the real binary against a real browser. A fake browser would prove the fake.
-- `ui/hw/` is a copy of the Halderworks design system. Change it there, not here; the console's own values are in `ui/app.css`.
+- The console uses no outside design system: its values are in `ui/app.css`, and its fonts are the system's own.

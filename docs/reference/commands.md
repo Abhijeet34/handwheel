@@ -70,6 +70,7 @@ Every action from `click` to `upload`, except `scroll`, takes `--changed`: it pr
 
 - `ask "<what they should do>"` opens the console with your request, unless one is open already, and waits up to 10 minutes, or `--timeout`, for the person to hand back.
   What the pages logged and loaded while the person drove is left out of `log` and `net`.
+  The next result says how long the person drove, and carries any word they left as they handed back.
 - `ask` with no words waits for a person who is already driving.
 - `console` opens the console.
 - `forget <site>` deletes a kept sign-in.

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -286,4 +287,89 @@ func TestFramesReachTheConsole(t *testing.T) {
 	if _, err := io.ReadAtLeast(res.Body, b, 100); err != nil || !strings.HasPrefix(string(b), "event: frame\ndata: {\"h\":") {
 		t.Fatalf("%v %s", err, b)
 	}
+}
+
+// The list of sessions shows a still of each page. Taking one must not change the
+// picture a person is watching, which a scaled capture did: it shrank to a quarter.
+func TestTheConsoleShowsAStillOfEachSession(t *testing.T) {
+	s := open(t, "/")
+	p := enter(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r, _ := http.NewRequestWithContext(ctx, "GET", p.u+"/ui/frames?session="+s.name, nil)
+	live, err := p.c.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Body.Close()
+	lines := bufio.NewScanner(live.Body)
+	lines.Buffer(nil, 8<<20)
+	width := func() float64 {
+		for lines.Scan() {
+			if d, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				var f struct{ W float64 }
+				json.Unmarshal([]byte(d), &f) //nolint:errcheck // a zero width fails below
+				return f.W
+			}
+		}
+		t.Fatal("the picture stopped", lines.Err())
+		return 0
+	}
+	want := width()
+	for i := range 3 {
+		res, err := p.c.Get(p.u + "/ui/thumb?session=" + s.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pic, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/jpeg" || len(pic) < 3 || pic[0] != 0xff || pic[1] != 0xd8 {
+			t.Fatalf("%d %s, %d bytes", res.StatusCode, res.Header.Get("Content-Type"), len(pic))
+		}
+		s.ok("eval", fmt.Sprintf("document.body.style.background = '#%d%d%d'; 1", i, i, i))
+		if got := width(); got != want {
+			t.Fatalf("the picture went from %v wide to %v", want, got)
+		}
+		time.Sleep(2100 * time.Millisecond) // past the reuse of a recent still
+	}
+	if res, err := p.c.Get(p.u + "/ui/thumb?session=nobody"); err != nil || res.StatusCode != http.StatusNotFound {
+		t.Fatalf("an unknown session: %v %v", res, err)
+	}
+}
+
+// The console counts down to when an ask gives up, so it must be told when that is.
+func TestTheConsoleIsToldWhenAnAskGivesUp(t *testing.T) {
+	s := open(t, "/")
+	p := enter(t)
+	go hw(s.name, "ask", "Sign in", "--timeout", "7s")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, _ := http.NewRequestWithContext(ctx, "GET", p.u+"/ui/events", nil)
+	stream, err := p.c.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	lines := bufio.NewScanner(stream.Body)
+	lines.Buffer(nil, 8<<20)
+	for lines.Scan() {
+		d, ok := strings.CutPrefix(lines.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var st struct{ Sessions []api.Session }
+		if json.Unmarshal([]byte(d), &st) != nil {
+			continue
+		}
+		for _, x := range st.Sessions {
+			if x.ID != s.name || x.Ask == "" {
+				continue
+			}
+			if left := x.AskBy - x.Asked; left < 6000 || left > 7500 {
+				t.Fatalf("asked at %d, gives up at %d: %d ms apart, not about 7 s", x.Asked, x.AskBy, left)
+			}
+			return
+		}
+	}
+	t.Fatal("no state carried the ask", lines.Err())
 }

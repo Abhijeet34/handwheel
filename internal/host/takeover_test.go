@@ -338,3 +338,18 @@ func TestThePersonAllowsAHost(t *testing.T) {
 	p.do(map[string]any{"session": b.name, "do": "allow", "host": hp, "why": "not on this session's list"})
 	b.ok("open", siteURL+"/")
 }
+
+// After a turn, the agent is told that a person drove, and what they wrote as they
+// handed back; it is never told what they did.
+func TestHandingBackLeavesTheAgentAWord(t *testing.T) {
+	s := open(t, "/")
+	p := enter(t)
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	p.do(map[string]any{"session": s.name, "do": "handback", "text": "Signed in; the basket is yours"})
+	out := s.ok("tabs")
+	for _, want := range []string{"a person drove for", `the person says of the page: "Signed in; the basket is yours"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+}

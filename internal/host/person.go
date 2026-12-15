@@ -67,6 +67,11 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		s.take()
 		return nil
 	case "handback":
+		if strings.TrimSpace(o.Text) != "" { // a word for the agent, given as the page goes back
+			if err := s.comment("", "", o.Text); err != nil {
+				return err
+			}
+		}
 		s.handback(ctx)
 		return nil
 	case "end":

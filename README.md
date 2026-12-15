@@ -6,7 +6,7 @@ It is for people who run coding agents that need a real browser: to check a page
 Each agent gets its own cookies and its own network limits, and when a page needs you, to sign in or to decide, the agent asks and waits.
 It is one Go binary with no dependencies, and it uses the Chrome, Brave, Chromium or Edge you already have.
 
-![The console while you are driving: the headline reads You are driving, the agent's request is highlighted, and the page sits below it.](docs/images/console.png)
+![The console while you are driving: the page has a red edge and a label that says the agent sees nothing until you hand back, the other sessions run down the right with their own coloured edges, and a red Hand back key sits under the page.](docs/images/console.png)
 
 ## Install
 
@@ -68,14 +68,15 @@ If a page needs a sign-in or a decision, run `handwheel ask "<what to do>"`.
 ### Take the wheel
 
 `handwheel ask "Sign in, then hand it back"` opens the console in your browser and the agent waits.
-Press "Take the wheel" and the page is yours; the agent's commands are refused until you press "Hand it back".
+Press "Take", or H, and the page is yours; the agent's commands are refused until you press "Hand back", or H again.
 What you type is not written to the log.
+A word you leave as you hand back reaches the agent with its next result, together with how long you drove.
 Press "Keep the sign-in" and for 30 days `handwheel open <url> --signed-in` starts any session signed in to that site; the console lists what is kept and forgets it.
 If the agent ran scripts of its own, the pages open again in new tabs first, so that none is left to listen.
 
 ### Comment without taking the wheel
 
-Press "Comment for the agent", click a part of the page, and write what should change.
+Press "Comment", or C, click a part of the page, and write what should change.
 The agent reads your words, with a ref for that part, in its next result.
 
 ### Limit where an agent can go

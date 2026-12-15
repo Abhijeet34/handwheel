@@ -13,8 +13,6 @@ rm -rf dist
 mkdir dist
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# The fonts are inside the binary, so their terms go with it, where NOTICE says they are.
-terms=$(find ui/hw -name OFL.txt -o -path ui/hw/LICENSE -o -path ui/hw/NOTICE)
 
 for target in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
 	# No cgo: one Linux build then runs on any distribution.
@@ -22,7 +20,7 @@ for target in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
 		go build -trimpath -ldflags "-s -w -X main.version=${version#v}" -o "$work/handwheel" ./cmd/handwheel
 	# The name carries no version, so one address always leads to the latest.
 	# shellcheck disable=SC2086 # one word for each file, and none holds a space
-	tar -czf "dist/handwheel_$target.tar.gz" -C "$work" handwheel -C "$PWD" README.md LICENSE NOTICE $terms
+	tar -czf "dist/handwheel_$target.tar.gz" -C "$work" handwheel -C "$PWD" README.md LICENSE NOTICE
 done
 
 cd dist

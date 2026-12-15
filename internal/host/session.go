@@ -42,8 +42,12 @@ type session struct {
 	log                []logLine
 	nLog               int
 	files              []*download
-	comments           []string        // what the person said about the page, for the next result
-	script             []string        // the commands that worked, to repeat with run
+	comments           []string  // what the person said about the page, for the next result
+	script             []string  // the commands that worked, to repeat with run
+	asked, took        time.Time // when the agent began to wait, and the person to drive
+	askBy              time.Time // when the agent stops waiting; zero with no limit
+	thumb              []byte    // the last small still of its page, for the console
+	thumbAt            time.Time
 	refused            map[string]bool // downloads not taken, by their id
 	dir                string
 	seen               map[string]string // blocked hosts already logged, and why

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -86,6 +87,10 @@ func (s *session) frame(t *tab, raw json.RawMessage) {
 	}
 	s.mu.Lock()
 	if s.active == t {
+		// The live picture is also the session's still while someone watches it.
+		if pic, err := base64.StdEncoding.DecodeString(p.Data); err == nil && time.Since(s.thumbAt) > 2*time.Second {
+			s.thumb, s.thumbAt = pic, time.Now()
+		}
 		msg := sse("frame", map[string]any{"jpg": p.Data, "w": p.Metadata.DeviceWidth, "h": p.Metadata.DeviceHeight})
 		for ch := range s.watch {
 			select {
@@ -101,4 +106,40 @@ func (s *session) frame(t *tab, raw json.RawMessage) {
 		defer cancel()
 		t.call(ctx, "Page.screencastFrameAck", map[string]any{"sessionId": p.SessionID}, nil) //nolint:errcheck // the cast may have stopped
 	}()
+}
+
+// serveThumb is a small still of a session's page, for the list of sessions: what each
+// one shows is seen, not read. One picture a session every two seconds at most.
+func (h *host) serveThumb(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	s := h.sessions[r.URL.Query().Get("session")]
+	h.mu.Unlock()
+	if s == nil {
+		http.Error(w, "no such session", http.StatusNotFound)
+		return
+	}
+	s.mu.Lock()
+	t, pic, fresh := s.active, s.thumb, time.Since(s.thumbAt) < 2*time.Second || len(s.watch) > 0
+	s.mu.Unlock()
+	if t != nil && !fresh {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		var shot struct{ Data []byte }
+		// No clip and no scale: either makes the browser resize the page for the shot,
+		// which the page would see and the live picture would carry. The console scales it.
+		err := t.call(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 40, "optimizeForSpeed": true}, &shot)
+		cancel()
+		if err == nil {
+			pic = shot.Data
+			s.mu.Lock()
+			s.thumb, s.thumbAt = pic, time.Now()
+			s.mu.Unlock()
+		}
+	}
+	if pic == nil {
+		w.WriteHeader(http.StatusNoContent) // a stuck or empty page has no picture yet
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pic) //nolint:errcheck // a console that left needs no picture
 }
