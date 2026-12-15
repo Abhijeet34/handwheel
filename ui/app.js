@@ -37,13 +37,17 @@ function say(text) {
 function hostOf(url) {
   try { return new URL(url).host || url; } catch { return url; }
 }
-// The console is often a tab behind others, so its icon carries the tally: the mark's leg
-// is amber when an agent needs you, red while you drive, green while agents drive.
-const LEG = { ask: "#ffb21a", you: "#ff4a3d", agent: "#1fd36f" };
+// The console is often a tab behind others, so its icon says who drives: the wheel alone
+// on green is an agent's, a hand above it on yellow is wanted, a hand on it on orange is yours.
+// The hand has three fingers here, as four run together at 16 px.
+const HAND = '<path d="M-42-20v-14a24 24 0 0 1 24-24h36a24 24 0 0 1 24 24v14z"/><rect x="-42" y="-30" width="22" height="62" rx="11"/><rect x="-11" y="-30" width="22" height="68" rx="11"/><rect x="20" y="-30" width="22" height="58" rx="11"/>';
+const ICON = {
+  agent: ["#bfd8c6", '<circle cx="64" cy="64" r="36" fill="none" stroke="#12251c" stroke-width="17"/>'],
+  ask: ["#ffc800", `<circle cx="47" cy="81" r="28" fill="none" stroke="#12251c" stroke-width="15"/><g fill="#12251c" transform="translate(87 41) rotate(45) scale(.4)">${HAND}</g>`],
+  you: ["#ff6a3d", `<circle cx="51" cy="77" r="33" fill="none" stroke="#12251c" stroke-width="14" pathLength="360" stroke-dasharray="265 95" stroke-dashoffset="-1"/><g fill="#12251c" transform="translate(74.3 53.7) rotate(45) scale(.52)">${HAND}</g>`],
+};
 function drawIcon(which) {
-  const svg = which ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="48" fill="#0c0c0e"/>'
-    + '<rect x="48" y="16" width="48" height="224" rx="12" fill="#ecebe8"/><path d="M70 88L182 82A30 30 0 1 1 182 142L70 136A24 24 0 0 1 70 88Z" fill="#ecebe8"/>'
-    + `<rect x="160" y="118" width="48" height="122" rx="12" fill="${LEG[which]}"/></svg>` : "";
+  const svg = which ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="26" fill="${ICON[which][0]}"/>${ICON[which][1]}</svg>` : "";
   const href = svg ? "data:image/svg+xml," + encodeURIComponent(svg) : "data:,";
   if ($("icon").getAttribute("href") !== href) $("icon").setAttribute("href", href);
 }
@@ -137,7 +141,7 @@ const hostCount = (n) => n === 1 ? "a host" : `${n} hosts`;
 function holderWord(s) {
   if (!online) return "Not known";
   if (s.holder === "human") return "You are driving";
-  if (s.ask) return s.askBy ? `Asks you, ${left(s.askBy)} left` : `Asks you, ${since(s.asked || Date.now())}`;
+  if (s.ask) return s.askBy ? `Asks you, ${left(s.askBy)}` : `Asks you, ${since(s.asked || Date.now())}`;
   const n = refused(s).length;
   if (n) return `Was refused ${hostCount(n)}`;
   return s.busy ? "Agent drives" : s.last ? idle(s.last) : "Idle";
@@ -161,6 +165,7 @@ function keyed(parent, items, make, update) {
   for (const node of old.values()) node.remove();
 }
 
+let soon = 0;
 function drawRail() {
   keyed($("sessions"), sessions, () => {
     const li = el("li");
@@ -176,6 +181,8 @@ function drawRail() {
     pic.append(el("span", "slot"));
     a.append(pic, words);
     li.append(a);
+    clearTimeout(soon); // a new tile is not left blank until the next round
+    soon = setTimeout(thumbs, 300);
     return li;
   }, (li, s) => {
     const a = li.firstChild;
@@ -204,7 +211,6 @@ function drawRail() {
   const you = online ? sessions.filter((s) => s.holder === "human" && s.id !== picked) : [];
   setText($("driving"), you.length === 1 ? `You drive ${you[0].name || you[0].id}` : you.length ? `You drive ${you.length} sessions` : "");
   $("driving").hidden = !you.length;
-  $("hoststate").replaceChildren("host ", el("b", "", online ? "up" : closed ? "closed" : "not answering"), `, ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`);
 }
 
 
@@ -216,7 +222,6 @@ function draw() {
   document.body.dataset.holder = s && online ? s.holder : "";
   $("offline").hidden = online || !heard || closed;
   for (const id of ["band", "page", "log"]) $(id).hidden = !s;
-  document.querySelector(".legend").hidden = !s;
   $("empty").hidden = Boolean(s) || (heard && !online && !closed);
   if (heard) {
     setText($("empty-title"), closed ? "This console has closed" : "No sessions open");
@@ -243,7 +248,7 @@ function draw() {
   document.body.dataset.tally = !online ? "" : human ? "red" : asking || barred.length ? "amber" : s.busy ? "green" : "";
   document.body.toggleAttribute("data-asking", Boolean(asking));
   document.body.toggleAttribute("data-quiet", online && !human && !asking && !barred.length);
-  setText($("about"), !online ? `${human ? "You were" : "The agent was"} driving ${name}` : !$("comment-form").hidden ? "Comment for the agent" : human ? "When you are done"
+  setText($("about"), !online ? `${human ? "You were" : "The agent was"} driving ${name}` : !$("comment-form").hidden ? "Comment for the agent" : human ? `You are driving ${name}`
     : asking ? `${name} asks you` : barred.length ? `${name} was refused ${hostCount(barred.length)}`
     : s.busy ? `${name}: agent drives` : `${name}: ${(s.last ? idle(s.last) : "Idle").toLowerCase()}`);
   if (asking) $("holder").replaceChildren(el("q", "", s.ask));
@@ -259,13 +264,9 @@ function draw() {
   }
   drawLeft(s);
   setText($("reach"), `${s.mode === "headed" ? "In a window of its own" : "Private to this console"}. Network: ${s.open ? `any public host${s.allow.length ? `, and ${s.allow.join(", ")}` : ""}` : s.allow.length ? `only ${s.allow.join(", ")}` : "none until you allow a host"}`);
-  setText($("lab-name"), human ? `You drive ${name}` : name);
-  document.querySelector(".lab").toggleAttribute("data-clock", Boolean(asking && s.askBy));
-  setText($("lab-state"), !online ? "not known" : human ? "agent paused" : asking ? ""
-    : barred.length ? `was refused ${hostCount(barred.length)}` : s.busy ? "agent drives" : (s.last ? idle(s.last) : "Idle").toLowerCase());
   const allowing = !human && online && !asking && barred.length > 0;
   document.body.toggleAttribute("data-allowing", allowing);
-  setText($("take-word"), human ? "Hand back" : allowing ? "Allow" : "Take");
+  setText($("take-word"), human ? "Hand it back" : allowing ? "Allow it" : "Take the wheel");
   setText($("take-key"), human ? "Shift Esc, H" : allowing ? "A" : "H");
   $("take").setAttribute("aria-label", human ? "Hand it back" : allowing ? `Allow ${barred[barred.length - 1].id}` : "Take the wheel");
   $("take").setAttribute("aria-keyshortcuts", allowing ? "a" : "h");
@@ -370,7 +371,6 @@ function drawHint() {
   const to = s && activeTab(s)?.url;
   const barred = s && refused(s).some((h) => h.id.replace(/:\d+$/, "") === hostOf(to || "").replace(/:\d+$/, ""));
   const want = !mine() ? "" : focused ? "in" : barred ? "barred" : "out";
-  setText($("legend-take-word"), want === "in" ? "Shift Esc, then H: hand back" : mine() ? "hand back" : "take");
   if (hint.dataset.want === want) return;
   hint.dataset.want = want;
   hint.replaceChildren();
@@ -387,17 +387,17 @@ function left(by) {
   const ms = Math.max(0, by - Date.now());
   return `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 }
-// How long the agent will still wait, when it set a limit: the gallery's clock, on the
-// monitor's label, with the time left drained along its top edge.
+// How long the agent will still wait, when it set a limit: figures beside the request,
+// and a line under the picture that shortens as the time goes.
 function drawLeft(s) {
   const by = online && s.holder !== "human" && s.ask ? s.askBy : 0;
-  $("clock").hidden = $("left").hidden = !by;
+  $("clock").hidden = $("left").hidden = $("drain").hidden = !by;
   document.body.toggleAttribute("data-late", Boolean(by) && by - Date.now() < 60000);
   if (!by) return;
   setText($("clock"), left(by));
   const whole = by - (s.asked || by);
   $("drain").style.width = whole > 0 ? `${Math.max(0, (by - Date.now()) / whole * 100)}%` : "0";
-  setText($("left"), "When the clock runs out, the agent is told you did not answer.");
+  setText($("left"), "If you do not answer by then, the agent is told so.");
 }
 setInterval(() => { const s = current(); if (s) drawLeft(s); if (sessions.some((x) => x.askBy)) drawRail(); }, 1000);
 
@@ -577,7 +577,7 @@ function watchFrames() {
     if (f.w !== frames.w || f.h !== frames.h) {
       frames.w = f.w;
       frames.h = f.h;
-      $("unit").style.setProperty("--ratio", String(f.w / f.h));
+      document.body.style.setProperty("--ratio", String(f.w / f.h));
     }
     $("shot").src = "data:image/jpeg;base64," + f.jpg;
     if (frames.waiting) {
@@ -650,14 +650,30 @@ function connect() {
     // Closed rather than retried means something answered and refused: a new host,
     // which does not know this page.
     if (source.readyState === EventSource.CLOSED) return finish();
-    if (online) say("The host is not answering. Retrying.");
-    online = false;
-    setText($("error"), "");
-    heard = true;
+    lost();
+  });
+  for (const kind of ["state", "log", "beat"]) source.addEventListener(kind, () => { lastHeard = Date.now(); });
+  source.addEventListener("beat", () => {
+    if (online || closed || !heard) return;
+    online = true;
     watchFrames();
     draw();
   });
 }
+
+function lost() {
+  if (online) say("The host is not answering. Retrying.");
+  online = false;
+  setText($("error"), "");
+  heard = true;
+  watchFrames();
+  draw();
+}
+
+// A host that hangs keeps its connection, so no error comes: only its beat, every five
+// seconds, stops. Without this the page would go on saying who drives.
+let lastHeard = Date.now();
+setInterval(() => { if (online && Date.now() - lastHeard > 12000) lost(); }, 1000);
 
 function finish() {
   window.close(); // what follows is for a browser that will not
@@ -682,7 +698,6 @@ function endConfirm(open) {
   $("confirm").hidden = !open;
   document.querySelector(".minor").hidden = open;
   $("take").disabled = open || !online;
-  $("legend-take").hidden = open;
 }
 $("end").addEventListener("click", () => {
   const s = current();

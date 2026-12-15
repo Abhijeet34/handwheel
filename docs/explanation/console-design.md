@@ -1,80 +1,69 @@
-# Console design
+# Console and mark
 
 ## Brief
 
-- Audience: one person running several coding agents on one Mac, glancing over from other work.
+- Audience: one person running several coding agents on one machine, glancing over from other work.
 - The one job: say who is driving each browser, and let the person take over or decide in one step.
-- Constraints: static files on loopback, no build, no dependency, a `default-src 'self'` policy, no outside design system.
+- Constraints: static files on loopback, no build, no dependency, a `default-src 'self'` policy, no outside design system, no shipped font.
 - Content is hostile: titles, URLs, log text and requests come from web pages, so each is shown as plain text and attributed.
 - Success signal: from two metres, a person names who is driving in under a second; from the keyboard, they take it and give it back with one key.
 - Out of scope: driving the agent, editing its commands, attaching to the everyday browser.
 
-## Insight
+## The idea
 
-A browser an agent drives has two possible hands on it, and they must never both be on it.
-A television gallery solved the same problem for cameras: many feeds are watched at once, one is on the programme monitor, and a coloured tally light on each says which is live.
-The director takes a camera with one key.
-Here the agents are the feeds, and taking the wheel is the take.
+The name is the design: one **wheel**, one **hand**.
+An agent turns the wheel; a person's hand comes in from outside and closes on it; there is never more than one hand.
+
+The mark draws that, in the manner of the pictograms Gerd Arntz cut for Isotype in the 1930s, which were made to be read by anyone without words.
+It is not a robot, a spark or a terminal, because the part of this tool that others lack is the person.
+
+The mark is also the console's state:
+
+| Wheel | Ground | Meaning |
+|---|---|---|
+| Alone, still | Green | The agent has it, and is at rest |
+| Alone, turning | Green | The agent is working |
+| A hand above it | Yellow | An agent asks for you, or was refused a host |
+| A hand on it | Orange | You are driving |
 
 ## The rules
 
-1. Every session is a feed with a tally: green while an agent works, amber when one needs you (it asks, or it was refused a host), red while you drive, dark at rest.
-   The programme monitor's edge is its tally, and so is the label under it.
-2. Above the label is the page's; below it, on the desk, is the console's: the agent's request, the page's dialogs, your comment and your note.
-   Nothing the console says is drawn over the picture, because a page can paint anything inside its own frame.
-   A comment's target is marked on the picture's edges, level with the part.
-3. One key moves control, in the same place in every state: TAKE, amber when the agent asks, and HAND BACK, red, while you drive. H presses it.
-4. A page's words are set quieter than the agent's, inset and in quotes, so a page cannot speak in the agent's voice. Text a page may have written is never set in capitals.
-5. The command history is the as-run log: each line at the time it ran, the request in amber, your turn in red.
-6. A countdown says how long the agent will still wait, and what happens then.
-
-## Composition
-
-- 1440 px: the programme monitor and its desk on the left, the other feeds and the as-run log on the right (372 px), a key line along the bottom.
-- The monitor is as large as the column allows and keeps the page's own proportions; its label hangs under it.
-- A phone: the feeds become a strip at the top, then the monitor, the desk and the log, one under the other, with 44 px targets.
-- The console is dark, like a gallery, whatever the system's theme: the pages are the light in it.
+1. The ground of the whole window is the state of the session in view, so it is read without looking for it.
+   A session that is not in view carries its own ground on its tile.
+2. There are two surfaces: the coloured ground, and white paper for what is read or filled in (a page, the log, a field). No panel sits in a panel, and nothing glows.
+3. One key moves control, in the same place in every state, and it is the only solid thing on the ground: Take the wheel, Hand it back, Allow it.
+   With nothing to decide it is an outline.
+4. Nothing the console says is drawn over the picture, because a page can paint anything inside its own frame.
+   A comment's target is marked on the picture's edges, level with the part, and named in words.
+5. A page's words are set on paper and in quotes, so a page cannot speak in the console's voice.
+6. Each fact is said once. Who drives is the largest line while you drive; what is asked is the largest line while an agent waits.
+7. When the host does not answer, the colour goes: the console does not claim to know who drives.
 
 ## Type and colour
 
-- System fonts only, so there is nothing to ship or license: DIN Condensed for tally labels, the key and the pills, as on a gallery's monitor labels; the system sans for sentences; the system mono for commands, hosts and times.
-- Colour is spent only on the three tally states. White text on the red fill measures 5.1:1; the faintest grey on the panel 4.9:1.
+- Headlines: Futura, which ships with macOS, then Jost, Century Gothic, URW Gothic or the system's sans. Sentences: the system's sans. Commands: the system's mono.
+- Green `#bfd8c6` follows the pale greens long painted on machine tools; yellow `#ffc800`, orange `#ff6a3d`, ink `#12251c`, paper `#ffffff`.
+- Ink measures 10.6:1 on green, 10.3:1 on yellow, 5.7:1 on orange and 16:1 on paper.
+- At rest the ground follows the system's dark theme. Yellow and orange do not: they are meant to be seen.
+- State is never colour alone: the mark, the headline and the key change with it.
 
-## Words
+## The mark
 
-- "Take" and "Hand back" on the key; "checkout asks you", "When you are done", "checkout was refused a host" over the desk.
-- "When the clock runs out, the agent is told you did not answer."
-- A page's question is introduced by "The page at example.com asks".
+- `.github/brand/mark.svg` is one ink on any ground. Under 32 px the hand has three fingers, as four run together.
+- The wordmark is Jost Medium, an open typeface after Futura, as outlines.
+- The social card crops the wheel, so the hand reaches in from outside the card.
 
 ## How it was chosen
 
-On 2026-12-15 the owner rejected two passes as generic.
-Three directions were drawn at full fidelity: agents as collaborators with cursors, this gallery, and a terminal-style console.
-A blind review ranked the gallery first for originality and for clarity of who controls the browser, and asked for five changes, all made:
+On 2026-12-15 three looks were rejected as generic, and a fourth, a television gallery, was built.
+Judged again the same day it had three faults: the tool is named for a machine, its mark was a crank and its console was a studio; near-black with glowing amber is what every monitoring tool looks like; and the one thing to be read from two metres was a 4 px edge.
 
-- One key, not a pair of buttons, a key and a fader that all said the same thing.
-- "On air" and red mean only you.
-- The browser's own back, forward, reload and tabs sit inside the frame while you drive.
-- No placeholder feed and no letterbox bars.
-- Condensed capitals only for labels, never for sentences.
-
-Rendered from a real host in every state, the build then fixed: a red too light for white text, a grey too faint for times, a refused host that did not light its feed, a comment label that set the page's words in capitals, and log lines broken mid-word.
-
-A critique by a second model on 2026-12-15 found the tally had no range: an idle agent was as loud as an alarm, and nothing moved.
-It changed:
-
-- Green lights only while an agent is working, and flashes its feed with each command; an agent at rest leaves its feed dark.
-- The countdown is the gallery's clock, in large figures on the monitor's label, with the time left draining along its top edge; in the last minute the edge pulses, or holds still for reduced motion.
-- Feeds keep their slot in the order they opened, numbered 1 to 9, and those keys cut to them; J still jumps to the next that needs you.
-- The key latches down while you drive. When a host is refused, the key itself is ALLOW (A), and taking the wheel moves to the small row.
-- The address bar is always in place, so the picture keeps its size when you take the wheel; a 12 px bezel on the left carries a comment's mark.
-- A comment names its target in words ("the group “Pizza Toppings”"), and the end question takes the place of its own button.
-- Before any session the gallery keeps a dark monitor with the words on it.
-
-A still is never taken with a clip or a scale: either makes the browser resize the page for the shot, which the page would see and the live picture carried as a quarter-size frame.
+A reviewer who was not told which was new compared the two from pictures, and scored this one 8 against 4 for originality, 7 against 5 for craft, and the same, 8, for clarity of control.
+Its defects were then fixed, except one: it asked for an outline on the part a comment is about, which rule 4 forbids.
 
 ## Known limits
 
 - The live page is a picture, so a screen reader cannot read it through the console.
 - Two people with the console open share one wheel, and either can take it.
-- DIN Condensed ships with macOS; elsewhere the labels fall back to Arial Narrow or Roboto Condensed.
+- Without Futura or a face like it the headlines fall back to the system's sans.
+- No person other than the owner has been watched using it.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Handwheel</title>
 <link rel="icon" id="icon" href="data:,">
@@ -14,10 +14,9 @@
 <a class="skip key-btn" href="#band">Skip to who is driving</a>
 
 <header class="top">
-  <p class="logo"><svg class="mark" viewBox="0 0 256 256" aria-hidden="true"><rect x="48" y="16" width="48" height="224" rx="12"/><path d="M70 88L182 82A30 30 0 1 1 182 142L70 136A24 24 0 0 1 70 88Z"/><rect class="mark-leg" x="160" y="118" width="48" height="122" rx="12"/></svg>handwheel</p>
-  <a class="pill pill-amber" id="waiting" hidden></a>
-  <span class="pill pill-red" id="driving" hidden></span>
-  <span class="hoststate" id="hoststate"></span>
+  <p class="logo"><svg class="mark" viewBox="0 0 128 128" aria-hidden="true"><circle cx="50" cy="78" r="41.5" fill="none" stroke-width="15.5" pathLength="360" class="rim"/><g transform="translate(79.3 48.7) rotate(45)"><g class="hand"><path d="M-42-20v-14a24 24 0 0 1 24-24h36a24 24 0 0 1 24 24v14z"/><rect x="-42" y="-30" width="19.2" height="58" rx="9.6"/><rect x="-20.4" y="-30" width="19.2" height="65" rx="9.6"/><rect x="1.2" y="-30" width="19.2" height="62" rx="9.6"/><rect x="22.8" y="-30" width="19.2" height="53" rx="9.6"/><rect x="-30" y="-76" width="60" height="14" rx="3"/></g></g></svg>handwheel</p>
+  <a class="pill pill-ask" id="waiting" aria-keyshortcuts="j" hidden></a>
+  <span class="pill pill-you" id="driving" hidden></span>
 </header>
 
 <main class="prog" id="main">
@@ -54,19 +53,19 @@
           <p class="cover" id="cover"></p>
         </div>
       </div>
-      <p class="lab" id="lab"><span class="drain" id="drain"></span><span class="lab-name" id="lab-name"></span><span class="lab-state" id="lab-state"></span><span class="clock" id="clock" hidden></span></p>
+      <p class="drain" id="drain" hidden></p>
+      <p class="under"><span id="hint"></span><span class="reach" id="reach"></span></p>
     </div>
-    <p class="under"><span id="hint"></span><span class="reach" id="reach"></span></p>
   </section>
 
   <section class="desk" id="band" tabindex="-1" aria-labelledby="about" hidden>
     <div class="say">
-      <h1 class="head" id="about"></h1>
+      <div class="top-line"><h1 class="head" id="about"></h1><span class="clock" id="clock" hidden></span></div>
       <p class="holder" id="holder"></p>
       <p class="left small" id="left" hidden></p>
       <div class="allow" id="allow-box" hidden>
         <p><code class="allow-host" id="allow-host"></code> <span class="allow-why" id="allow-why"></span></p>
-        <p class="small">Allow it with the key, or leave it out: the agent has been told.</p><button id="allow-here" type="button" hidden></button>
+        <p class="small">The agent knows it was blocked. Allow the host for this session, or do nothing.</p><button id="allow-here" type="button" hidden></button>
       </div>
       <p class="last" id="last"><span>Last command</span> <code id="last-cmd"></code></p>
       <p class="asked" id="ask" hidden>It asked: <q id="ask-text"></q></p>
@@ -96,10 +95,10 @@
       <p class="error" id="error" role="alert"></p>
     </div>
     <div class="acts">
-      <button class="key" id="take" type="button" aria-keyshortcuts="h"><span id="take-word"></span><small id="take-key">H</small></button>
+      <button class="key" id="take" type="button" aria-keyshortcuts="h"><span id="take-word"></span><kbd id="take-key">H</kbd></button>
       <div class="minor">
-        <button class="btn btn-quiet" id="take-small" type="button" hidden>Take the wheel</button>
-        <button class="btn btn-quiet" id="comment" type="button" aria-expanded="false" aria-controls="comment-form" aria-keyshortcuts="c">Comment</button>
+        <button class="btn btn-quiet" id="take-small" type="button" hidden>Take the wheel <kbd>H</kbd></button>
+        <button class="btn btn-quiet" id="comment" type="button" aria-expanded="false" aria-controls="comment-form" aria-keyshortcuts="c">Comment <kbd>C</kbd></button>
         <button class="btn btn-quiet" id="end" type="button">End session…</button>
       </div>
       <div class="confirm" id="confirm" role="group" aria-labelledby="confirm-text" hidden>
@@ -117,26 +116,19 @@
 
 <aside class="log" id="log" aria-label="Log" hidden>
   <section class="hosts-box" id="blocked" aria-labelledby="blocked-head" hidden>
-    <h2 class="umd" id="blocked-head">Refused hosts</h2>
+    <h2 id="blocked-head">Refused hosts</h2>
     <ul class="hosts" id="hosts"></ul>
   </section>
   <section class="record" aria-labelledby="log-head">
-    <h2 class="umd" id="log-head">As-run</h2>
+    <h2 id="log-head">What happened</h2>
     <ol class="lines" id="lines" tabindex="0" aria-labelledby="log-head"></ol>
   </section>
   <section class="kept" id="kept" aria-labelledby="kept-head" hidden>
-    <h2 class="umd" id="kept-head">Kept sign-ins</h2>
+    <h2 id="kept-head">Kept sign-ins</h2>
     <p class="small" id="kept-why">Any agent on this machine may use one for 30 days.</p>
     <ul class="hosts" id="signins"></ul>
   </section>
 </aside>
-
-<footer class="legend" aria-label="Keys">
-  <span id="legend-take"><kbd>H</kbd><span id="legend-take-word">take</span></span>
-  <span><kbd>J</kbd>next that needs you</span>
-  <span><kbd>C</kbd>comment on the page</span>
-  <span class="tallies"><span><i class="sw sw-green"></i>agent drives</span><span><i class="sw sw-amber"></i>needs you</span><span><i class="sw sw-red"></i>you drive</span></span>
-</footer>
 
 <p class="hidden" id="live" role="status"></p>
 </body>

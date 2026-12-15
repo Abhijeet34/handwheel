@@ -6,7 +6,7 @@ It is for people who run coding agents that need a real browser: to check a page
 Each agent gets its own cookies and its own network limits, and when a page needs you, to sign in or to decide, the agent asks and waits.
 It is one Go binary with no dependencies, and it uses the Chrome, Brave, Chromium or Edge you already have.
 
-![The console while you are driving: the page has a red edge and a label that says the agent sees nothing until you hand back, the other sessions run down the right with their own coloured edges, and a red Hand back key sits under the page.](docs/images/console.png)
+![The console while you are driving: the whole window is orange, the live page is in front, the line below it reads You are driving checkout, and a dark key beside it reads Hand it back. Another session, on yellow, needs you.](docs/images/console.png)
 
 ## Install
 
@@ -68,7 +68,8 @@ If a page needs a sign-in or a decision, run `handwheel ask "<what to do>"`.
 ### Take the wheel
 
 `handwheel ask "Sign in, then hand it back"` opens the console in your browser and the agent waits.
-Press "Take", or H, and the page is yours; the agent's commands are refused until you press "Hand back", or H again.
+The window turns yellow when an agent wants you and orange while you drive.
+Press "Take the wheel", or H, and the page is yours; the agent's commands are refused until you press "Hand it back", or H again.
 What you type is not written to the log.
 A word you leave as you hand back reaches the agent with its next result, together with how long you drove.
 Press "Keep the sign-in" and for 30 days `handwheel open <url> --signed-in` starts any session signed in to that site; the console lists what is kept and forgets it.
