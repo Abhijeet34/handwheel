@@ -180,6 +180,13 @@ func TestWaitReadsTheTextThatTextPrints(t *testing.T) {
 	s.fails(api.ExitTimeout, "to go", "wait", "--text", "other words", "--gone", "--timeout", "300ms")
 }
 
+// Words in a frame that could not be read are not words gone.
+func TestWaitForTextToGoDoesNotTrustAFrameItCouldNotRead(t *testing.T) {
+	s := open(t, "/deepframe")
+	s.ok("wait", "--text", "outer words")
+	s.fails(api.ExitTimeout, "to go", "wait", "--text", "deep words", "--gone", "--timeout", "1s")
+}
+
 func TestWhatNobodyCanSeeIsLeftOut(t *testing.T) {
 	s := open(t, "/hidden")
 	want := "seen \U0001F469\u200D\U0001F52C end" // the joiner in an emoji is no secret

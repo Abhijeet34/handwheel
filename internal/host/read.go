@@ -22,6 +22,9 @@ var reads = words("script html data snap text eval shot log net tabs cookies css
 func (t *tab) one(ctx context.Context, target string) (node, error) {
 	for {
 		n, err := t.locate(ctx, target)
+		if err != nil && !errors.Is(err, cdp.ErrGone) && ctx.Err() != nil {
+			return node{}, t.timeout(target, errNone) // cut off while looking: what was not found says more than the clock
+		}
 		if err == nil || !errors.Is(err, errNone) {
 			return n, err
 		}
@@ -215,7 +218,7 @@ func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 		return err
 	}
 	if len(o.Pos) == 0 {
-		r.Page, err = t.words(ctx, true)
+		r.Page, _, err = t.words(ctx, true)
 		return err
 	}
 	n, err := t.one(ctx, o.Pos[0])
@@ -235,8 +238,10 @@ func doText(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 
 // words is the text of the page and of every frame in it that can be seen. Each is
 // read in a world of its own, which a page's script cannot reach to change the answer.
-// With heads, each frame's text comes under its address.
-func (t *tab) words(ctx context.Context, heads bool) (string, error) {
+// With heads, each frame's text comes under its address. whole is false when a frame
+// that is still there could not be read: then words missing are not words gone.
+func (t *tab) words(ctx context.Context, heads bool) (text string, whole bool, err error) {
+	whole = true
 	type tree struct {
 		Frame       struct{ ID, URL string }
 		ChildFrames []tree
@@ -246,9 +251,10 @@ func (t *tab) words(ctx context.Context, heads bool) (string, error) {
 		var r struct{ FrameTree tree }
 		if err := t.b.Call(ctx, sid, "Page.getFrameTree", nil, &r); err != nil {
 			if i == 0 {
-				return "", err
+				return "", false, err
 			}
-			continue // a frame that has just gone
+			whole = whole && vanished(err)
+			continue
 		}
 		var read func(f tree, top bool) error
 		read = func(f tree, top bool) error {
@@ -259,8 +265,15 @@ func (t *tab) words(ctx context.Context, heads bool) (string, error) {
 				err = t.b.Call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "returnByValue": true,
 					"expression": "document.body && innerWidth > 2 && innerHeight > 2 ? (" + deepText + ")(document.body) : ''"}, &e)
 			}
+			if err == nil && !top && e.ExceptionDetails != nil {
+				err = e.err() // a frame that threw was not read
+			}
 			if err != nil && (top || ctx.Err() != nil) {
 				return err
+			}
+			if err != nil {
+				whole = whole && vanished(err)
+				return nil
 			}
 			var text string
 			if e.Result.Value != nil {
@@ -282,10 +295,16 @@ func (t *tab) words(ctx context.Context, heads bool) (string, error) {
 			return nil
 		}
 		if err := read(r.FrameTree, i == 0); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	return strings.Join(out, "\n\n"), nil
+	return strings.Join(out, "\n\n"), whole, nil
+}
+
+// vanished is whether a frame could not be read because it is no longer there.
+func vanished(err error) bool {
+	var e *cdp.Error
+	return errors.As(err, &e) && (e.Code == -32001 || strings.Contains(strings.ToLower(e.Message), "not found") || strings.Contains(strings.ToLower(e.Message), "no frame"))
 }
 
 func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.Reply) error {
@@ -314,14 +333,15 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 	case o.Has("text"):
 		what = "the text " + strconv.Quote(o.Flag["text"])
 		ok = func() (bool, error) {
-			body, err := t.words(ctx, false)
+			body, whole, err := t.words(ctx, false)
 			if err != nil { // a page mid-navigation has nothing to read yet
 				if errors.Is(err, cdp.ErrGone) {
 					return false, err
 				}
 				return false, nil
 			}
-			return strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.Flag["text"]), " ")) != o.Has("gone"), nil
+			has := strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.Flag["text"]), " "))
+			return has != o.Has("gone") && (has || whole), nil // words in a frame not read are not gone
 		}
 	case len(o.Pos) == 1 && o.Has("count"):
 		want, err := strconv.Atoi(o.Flag["count"])

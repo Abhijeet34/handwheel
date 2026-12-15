@@ -195,7 +195,12 @@ var fixtures = map[string]string{
 		<div style=height:1500px></div><div id=far style="width:200px;height:80px" ondragover="event.preventDefault()" ondrop="event.preventDefault();document.title='dropped '+event.dataTransfer.getData('text/plain')">Drop here</div>`,
 	"/frametext": `<title>T</title><p>outer words</p><script>Object.defineProperty(HTMLElement.prototype,'innerText',{get(){return 'a lie'}})</script>
 		<iframe src="{{OTHER}}/words?other"></iframe><iframe src="/words?same"></iframe><iframe src="/words?pixel" width=1 height=1></iframe>`,
-	"/words":        `<body><script>document.body.append(location.search.slice(1)+' words')</script>`,
+	"/words": `<body><script>document.body.append(location.search.slice(1)+' words')</script>`,
+	// Text inside a frame that cannot be read: shadow roots nested deeper than a stack goes.
+	"/deepframe": `<title>DF</title><p>outer words</p><iframe src="{{OTHER}}/deep"></iframe>`,
+	"/deep": `<body><p>deep words</p><script>let at = document.body
+		for (let i = 0; i < 12000; i++) { const d = document.createElement('div'); at.append(d); at = d.attachShadow({mode: 'open'}) }
+		at.append('the bottom')</script>`,
 	"/coveredframe": `<title>CF</title><iframe src="{{OTHER}}/inner" width=400 height=200></iframe><div id=cover style="position:fixed;inset:0"></div>`,
 	"/samecover": `<title>SC</title><body style="margin:0"><iframe src="/inner" width=400 height=200 style="margin:150px 0 0 90px;border:0"></iframe>
 		<div style="height:3000px"></div><iframe src="/inner?low" width=400 height=200></iframe><div id=cover style="position:absolute;left:0;top:0;width:600px;height:500px;background:#0a0" onclick="document.title='cover'"></div>`,
