@@ -722,11 +722,7 @@ func act(ctx context.Context, s *session, o api.Options, do func(*tab) error) er
 	if err := do(t); err != nil {
 		return err
 	}
-	ticks := 4
-	if o.Script { // a script that navigates has said so by the time it returns
-		ticks = 1
-	}
-	t.settle(ctx, navs, opens, wants, ticks)
+	t.settle(ctx, navs, opens, wants)
 	t.mu.Lock()
 	stayed := t.navs != navs && t.loader == loader
 	t.mu.Unlock()

@@ -268,19 +268,17 @@ func (t *tab) finish(ctx context.Context, ok func() bool) {
 // settle gives an action's consequences a moment: if it started a navigation or
 // opened a window, that page's load is part of the action. One it has asked for is
 // given 3 seconds to start, as a slow machine may take that long to send a form.
-func (t *tab) settle(ctx context.Context, navs, opens, wants, ticks int) {
+func (t *tab) settle(ctx context.Context, navs, opens, wants int) {
 	// One turn of the page first: what its script has put off until after itself, such as
-	// sending a form, has then begun, however slow the machine.
+	// sending a form, has then begun, however slow the machine. A page says that it wants to
+	// navigate or open a window on the same wire as this answer and before it, so a page
+	// that has said nothing by now is not waited for.
 	c, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	t.eval(c, "new Promise(r => setTimeout(r))", nil) //nolint:errcheck // a page that has moved on, or is busy, has no turn to give
 	cancel()
-	for i := 0; i < ticks; i++ {
-		time.Sleep(10 * time.Millisecond)
+	for began := time.Now(); ; time.Sleep(5 * time.Millisecond) {
 		t.mu.Lock()
-		moved, opened := t.navs != navs, t.opens != opens
-		if t.wants != wants && ctx.Err() == nil {
-			ticks = 300
-		}
+		moved, opened, wanted := t.navs != navs, t.opens != opens, t.wants != wants
 		t.mu.Unlock()
 		if opened {
 			for i := 0; i < 200 && ctx.Err() == nil; i++ {
@@ -298,6 +296,9 @@ func (t *tab) settle(ctx context.Context, navs, opens, wants, ticks int) {
 			c, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			t.finish(c, t.usable)
+			return
+		}
+		if !wanted || ctx.Err() != nil || time.Since(began) > 3*time.Second {
 			return
 		}
 	}
