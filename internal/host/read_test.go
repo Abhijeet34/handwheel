@@ -74,6 +74,21 @@ func TestRefsNeverNameAnotherElement(t *testing.T) {
 	s.fails(api.ExitUsage, "no longer on the page", "click", ref)
 }
 
+// A popup that closes itself puts the first tab in front again, unseen by the agent.
+func TestARefOfOneTabNamesNothingInAnother(t *testing.T) {
+	s := open(t, "/")
+	mine := refOf(t, s.ok("snap"), `button "Go"`)
+	s.ok("eval", "window.w = window.open('/'); 1")
+	s.ok("tab", "2")
+	theirs := refOf(t, s.ok("snap"), `button "Go"`)
+	if mine == theirs {
+		t.Fatalf("%s names a button in each of two tabs", mine)
+	}
+	s.ok("tab", "1")
+	s.fails(api.ExitUsage, "not on this page", "click", theirs)
+	s.ok("click", mine)
+}
+
 func TestFramesIncludingAnotherSites(t *testing.T) {
 	s := open(t, "/frames")
 	s.ok("wait", "--idle")

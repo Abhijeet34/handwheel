@@ -128,11 +128,8 @@ func (s *session) renew() error {
 			t.show() // behind another tab it would not be drawn, and would not place the cursor
 		}
 		o.mu.Lock()
-		to, emu, next := o.url, o.emu, o.nextRef
+		to, emu := o.url, o.emu
 		o.mu.Unlock()
-		t.mu.Lock()
-		t.nextRef = next // an old ref must fail, not name something else
-		t.mu.Unlock()
 		wg.Go(func() {
 			if err := t.reopen(to, emu); err != nil {
 				s.h.logf("session %s: %s did not open again: %v", s.name, to, err)
@@ -339,6 +336,9 @@ func (s *session) request(ctx context.Context, what string) error {
 		}
 		select {
 		case <-ctx.Done():
+			if what != "" {
+				s.record("note", "Nobody answered in time; the agent was told", "", true, 0)
+			}
 			return api.Failf(api.ExitTimeout, "nobody answered; `handwheel console` shows the person this session")
 		case <-time.After(100 * time.Millisecond):
 		}

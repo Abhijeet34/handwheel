@@ -175,7 +175,7 @@ func (p *Policy) Check(ctx context.Context, host string, port int) ([]string, er
 		if !private && slices.ContainsFunc(link, func(n netip.Prefix) bool { return n.Contains(ip) }) {
 			return nil, ErrPrivate
 		}
-		if ip.IsLoopback() {
+		if ip.IsLoopback() || ip.IsUnspecified() {
 			// A dev server is the commonest page an agent opens. A public name that
 			// points here is an attack on it, so only the loopback names count.
 			if host != "localhost" && !strings.HasSuffix(host, ".localhost") && !IsLoopback(host) {

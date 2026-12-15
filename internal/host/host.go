@@ -96,7 +96,11 @@ func Run(inherited bool, allow string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cannot use %s: %w", dir, err)
 	}
-	h := &host{token: api.Secret(), cookie: api.Secret(), path: "/" + api.Secret() + "/", lists: readLimits(dir), big: make(chan struct{}, 1), sessions: map[string]*session{}, browsers: map[bool]*browser{},
+	lists, err := readLimits(dir)
+	if err != nil {
+		return err
+	}
+	h := &host{token: api.Secret(), cookie: api.Secret(), path: "/" + api.Secret() + "/", lists: lists, big: make(chan struct{}, 1), sessions: map[string]*session{}, browsers: map[bool]*browser{},
 		unused: map[bool]time.Time{}, subs: map[chan []byte]bool{}, keys: map[string]time.Time{}, last: time.Now(), showConsole: openURL}
 	if allow != "" {
 		p := &egress.Policy{}

@@ -240,7 +240,6 @@ func (t *tab) overFrame(ctx context.Context, sid string, p point) string {
 	return ""
 }
 
-// timeout says what was awaited and what stood in the way.
 // others lists what a page has of a role, for an agent that got the name wrong.
 func (t *tab) others(role string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -265,6 +264,7 @@ func (t *tab) others(role string) string {
 	return strings.Join(out, ", ")
 }
 
+// timeout says what was awaited and what stood in the way.
 func (t *tab) timeout(target string, why error) error {
 	if !t.answers() {
 		return api.Failf(api.ExitCrashed, "the page does not answer: a script is holding it; `handwheel open <url>` or `handwheel end` gets out")

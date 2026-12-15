@@ -132,12 +132,14 @@ function tally(s) {
   return s.busy ? "green" : "off";
 }
 
+const hostCount = (n) => n === 1 ? "a host" : `${n} hosts`;
+
 function holderWord(s) {
   if (!online) return "Not known";
   if (s.holder === "human") return "You are driving";
   if (s.ask) return s.askBy ? `Asks you, ${left(s.askBy)} left` : `Asks you, ${since(s.asked || Date.now())}`;
   const n = refused(s).length;
-  if (n) return `Refused ${n === 1 ? "a host" : `${n} hosts`}`;
+  if (n) return `Was refused ${hostCount(n)}`;
   return s.busy ? "Agent drives" : s.last ? idle(s.last) : "Idle";
 }
 
@@ -198,7 +200,8 @@ function drawRail() {
   setText($("waiting"), asks.length ? `${asks.length} ${asks.length === 1 ? "needs" : "need"} you` : "");
   $("waiting").hidden = !asks.length;
   if (asks.length) $("waiting").href = "#" + encodeURIComponent((asks.find((s) => s.id !== picked) || asks[0]).id);
-  const you = online ? sessions.filter((s) => s.holder === "human") : [];
+  // The one in view already says so on its monitor, so only a wheel held elsewhere is named here.
+  const you = online ? sessions.filter((s) => s.holder === "human" && s.id !== picked) : [];
   setText($("driving"), you.length === 1 ? `You drive ${you[0].name || you[0].id}` : you.length ? `You drive ${you.length} sessions` : "");
   $("driving").hidden = !you.length;
   $("hoststate").replaceChildren("host ", el("b", "", online ? "up" : closed ? "closed" : "not answering"), `, ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`);
@@ -241,7 +244,7 @@ function draw() {
   document.body.toggleAttribute("data-asking", Boolean(asking));
   document.body.toggleAttribute("data-quiet", online && !human && !asking && !barred.length);
   setText($("about"), !online ? `${human ? "You were" : "The agent was"} driving ${name}` : !$("comment-form").hidden ? "Comment for the agent" : human ? "When you are done"
-    : asking ? `${name} asks you` : barred.length ? `${name} refused ${barred.length === 1 ? "a host" : `${barred.length} hosts`}`
+    : asking ? `${name} asks you` : barred.length ? `${name} was refused ${hostCount(barred.length)}`
     : s.busy ? `${name}: agent drives` : `${name}: ${(s.last ? idle(s.last) : "Idle").toLowerCase()}`);
   if (asking) $("holder").replaceChildren(el("q", "", s.ask));
   else setText($("holder"), "");
@@ -259,7 +262,7 @@ function draw() {
   setText($("lab-name"), human ? `You drive ${name}` : name);
   document.querySelector(".lab").toggleAttribute("data-clock", Boolean(asking && s.askBy));
   setText($("lab-state"), !online ? "not known" : human ? "agent paused" : asking ? ""
-    : barred.length ? "refused a host" : s.busy ? "agent drives" : (s.last ? idle(s.last) : "Idle").toLowerCase());
+    : barred.length ? `was refused ${hostCount(barred.length)}` : s.busy ? "agent drives" : (s.last ? idle(s.last) : "Idle").toLowerCase());
   const allowing = !human && online && !asking && barred.length > 0;
   document.body.toggleAttribute("data-allowing", allowing);
   setText($("take-word"), human ? "Hand back" : allowing ? "Allow" : "Take");
@@ -293,7 +296,7 @@ function draw() {
     setText(b, t.crashed ? `Crashed: ${name}` : name);
     b.title = t.url;
     b.setAttribute("aria-pressed", String(t === tab));
-    b.disabled = !online;
+    b.disabled = !mine();
   });
 
   const can = mine();
@@ -394,7 +397,7 @@ function drawLeft(s) {
   setText($("clock"), left(by));
   const whole = by - (s.asked || by);
   $("drain").style.width = whole > 0 ? `${Math.max(0, (by - Date.now()) / whole * 100)}%` : "0";
-  setText($("left"), "Then the agent is told you did not answer.");
+  setText($("left"), "When the clock runs out, the agent is told you did not answer.");
 }
 setInterval(() => { const s = current(); if (s) drawLeft(s); if (sessions.some((x) => x.askBy)) drawRail(); }, 1000);
 
@@ -441,8 +444,7 @@ let kept = [];
 function drawKept(s) {
   const site = hostOf(activeTab(s)?.url || "").replace(/^www\./, "");
   const can = mine() && site && site !== "about:blank";
-  $("kept").hidden = false;
-  $("kept-none").hidden = kept.length > 0;
+  $("kept").hidden = !kept.length;
   keyed($("signins"), kept.map((k) => ({ ...k, id: k.host })), (k) => {
     const li = el("li", "host");
     const what = el("div");

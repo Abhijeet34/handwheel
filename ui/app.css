@@ -110,7 +110,7 @@ body:not([data-tally]) .head, body[data-tally=""] .head { color: var(--mute); }
 .holder { font: 600 22px/1.3 var(--sans); letter-spacing: -.01em; overflow-wrap: anywhere; max-height: 4.2lh; overflow: hidden auto; white-space: pre-line; }
 .holder:empty { display: none; }
 .holder q, .asked q { quotes: "“" "”"; }
-.left { font: 13px var(--mono); color: var(--mute); }
+.left { font: 13px var(--sans); color: var(--mute); }
 .left b { color: var(--amber); font-weight: 600; font-variant-numeric: tabular-nums; }
 .last { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: 12px; color: var(--mute); }
 .last code { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -155,6 +155,13 @@ body:not([data-tally]) .head, body[data-tally=""] .head { color: var(--mute); }
   font: 700 24px/1 var(--umd); letter-spacing: .06em; text-transform: uppercase;
   background: var(--key); color: var(--text); box-shadow: inset 0 -4px 0 rgb(0 0 0 / .45);
   transition: background-color .2s ease-out, box-shadow .2s ease-out;
+}
+/* against the right edge, so the key stays put whatever stands beside or below it */
+@media (min-width: 761px) {
+  .key { justify-self: end; }
+  .minor { justify-content: flex-end; }
+  [data-quiet] .minor { order: -1; }
+  [data-quiet] .key { gap: 2px; }
 }
 .key small { font: 600 11px/1 var(--mono); letter-spacing: 0; opacity: .7; }
 .key:active:not(:disabled) { translate: 0 2px; box-shadow: inset 0 -2px 0 rgb(0 0 0 / .45); }
@@ -261,8 +268,7 @@ body:not([data-tally]) .lab, body[data-tally=""] .lab { background: var(--raised
 .thumb img { position: absolute; inset: 0; }
 /* the clock: how long the agent still waits, on the monitor's own label */
 .lab { position: relative; }
-.lab[data-clock] { height: 46px; }
-.clock { margin-left: auto; font: 600 30px/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.clock { margin-left: auto; font: 600 28px/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .drain { position: absolute; left: 0; top: 0; height: 3px; width: 0; background: var(--on-tally); opacity: .55; }
 .lab:not([data-clock]) .drain { display: none; }
 @keyframes late { 50% { outline-color: color-mix(in srgb, var(--amber) 35%, #000); } }

@@ -422,8 +422,7 @@ func (t *tab) ref(n node) string {
 	if r, ok := t.byNode[n]; ok {
 		return r
 	}
-	t.nextRef++
-	r := fmt.Sprintf("e%d", t.nextRef)
+	r := fmt.Sprintf("e%d", t.s.nextRef.Add(1))
 	t.refs[r], t.byNode[n] = n, r
 	return r
 }
@@ -452,14 +451,15 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 			return node{}, err
 		}
 		var exact, part []found
+		had := map[node]bool{}
 		for _, f := range all {
-			if f.role != m[1] || slices.ContainsFunc(append(exact, part...), func(o found) bool { return o.n == f.n }) {
+			if f.role != m[1] || had[f.n] {
 				continue
 			}
 			if strings.EqualFold(f.name, m[2]) {
-				exact = append(exact, f)
+				exact, had[f.n] = append(exact, f), true
 			} else if strings.Contains(strings.ToLower(f.name), strings.ToLower(m[2])) {
-				part = append(part, f)
+				part, had[f.n] = append(part, f), true
 			}
 		}
 		if len(exact) == 0 {

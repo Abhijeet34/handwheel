@@ -127,7 +127,7 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 		s.stop = cancel
 	}
 	s.busy, s.last = true, time.Now()
-	before := s.active
+	before, turns := s.active, s.turns
 	var late []string // what pages did since the last command: told, but not this one's outcome
 	if before != nil {
 		before.mu.Lock()
@@ -147,7 +147,7 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	}
 	s.mu.Lock()
 	human := s.human
-	taken := human && c.Args[0] != "ask"
+	taken := (human || s.turns != turns) && c.Args[0] != "ask" // they may have handed it back already
 	s.busy, s.stop, s.last = false, nil, time.Now()
 	t := s.active
 	s.mu.Unlock()

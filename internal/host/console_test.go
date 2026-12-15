@@ -219,6 +219,12 @@ func TestAskOpensTheConsole(t *testing.T) {
 	}
 	defer stream.Body.Close()
 	s.fails(api.ExitTimeout, "nobody answered", "ask", "Sign in", "--timeout", "300ms") // one is open, so none is needed
+	x := s.h(t)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if last := x.log[len(x.log)-1].Text; !strings.HasPrefix(last, "Nobody answered") {
+		t.Fatalf("the log leaves the request open: %q", last)
+	}
 }
 
 func TestTheHostAnswersOnlyItsOwn(t *testing.T) {

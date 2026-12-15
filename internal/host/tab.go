@@ -42,7 +42,6 @@ type tab struct {
 	loaded   string    // the last loader whose load event fired
 	frame    string    // main frame id
 	status   int
-	nextRef  int
 	refs     map[string]node
 	byNode   map[node]string
 	frames   map[string]string // out-of-process frame id -> CDP session
@@ -54,6 +53,7 @@ type tab struct {
 	net      []*netReq
 	netGone  int      // requests no longer kept
 	badCert  string   // why a certificate was refused
+	asking   string   // the last address the page itself was asked for, redirects followed
 	notes    []string // dialogs, popups and downloads to report with the next result
 	dialogOK bool     // the next confirm or prompt is accepted
 	dialogIn string   // and answered with this
@@ -282,6 +282,9 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			return
 		}
 		t.inflight[p.RequestID] = true
+		if p.Type == "Document" && p.LoaderID == p.RequestID && sid == t.sid {
+			t.asking = p.Request.URL
+		}
 		if p.Type == "Document" && t.checked != t.loader {
 			if kind := peopleCheck(p.Request.URL); kind != "" {
 				t.checked = t.loader

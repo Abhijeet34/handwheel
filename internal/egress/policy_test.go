@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"testing"
 )
@@ -17,6 +18,18 @@ func TestPublicNameForThisMachineIsRefused(t *testing.T) {
 		}
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", host, err)
+		}
+	}
+}
+
+// The unspecified address is dialled as this machine, so a person's yes to a "private
+// network" address must not open this machine's own ports.
+func TestTheUnspecifiedAddressIsThisMachine(t *testing.T) {
+	for _, host := range []string{"0.0.0.0", "::"} {
+		p := &Policy{}
+		p.Permit(net.JoinHostPort(host, "6379"), true)
+		if to, err := p.Check(context.Background(), host, 6379); err == nil {
+			t.Errorf("%s is reached at %v", host, to)
 		}
 	}
 }

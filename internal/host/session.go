@@ -60,8 +60,9 @@ type session struct {
 	empty              bool            // it ran one in a page with no address, and no other was open
 	fit                chan struct{}   // the clean channel of a take whose pages are proven safe to type in
 	scrubbing          sync.Mutex
-	asks               atomic.Bool // a page may put its questions to the person
-	logMu              sync.Mutex  // lines go out in the order of their numbers
+	nextRef            atomic.Int64 // one count for every tab, so a ref of one never names an element of another
+	asks               atomic.Bool  // a page may put its questions to the person
+	logMu              sync.Mutex   // lines go out in the order of their numbers
 	uploading          atomic.Bool
 	sent               int64        // bytes uploaded, which stay on disk until the session ends
 	toldURL, toldTitle string       // what the last result named

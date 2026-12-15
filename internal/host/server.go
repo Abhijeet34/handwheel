@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -190,7 +189,6 @@ func (h *host) routes() *http.ServeMux {
 	m.HandleFunc("GET "+h.path+"ui/frames", h.person(h.serveFrames))
 	m.HandleFunc("GET "+h.path+"ui/thumb", h.person(h.serveThumb))
 	m.HandleFunc("POST "+h.path+"ui/do", h.person(h.serveDo))
-	mime.AddExtensionType(".woff2", "font/woff2") //nolint:errcheck // a constant, valid type
 	m.HandleFunc("GET "+h.path, h.person(http.StripPrefix(h.path, http.FileServerFS(ui.Files)).ServeHTTP))
 	return m
 }

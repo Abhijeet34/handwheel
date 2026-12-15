@@ -123,6 +123,10 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		return nil
 	case "tab":
 		s.mu.Lock()
+		if !s.human { // the agent's next command would land on a page it did not choose
+			s.mu.Unlock()
+			return errors.New("take the wheel first")
+		}
 		for _, t := range s.tabs {
 			if t.id == o.Tab {
 				s.active = t

@@ -26,6 +26,9 @@ func TestThePersonTakesTheWheel(t *testing.T) {
 	if out := p.do(with("do", "text", "text", "x")); !strings.Contains(out, "take the wheel first") {
 		t.Fatalf("input without the wheel: %s", out)
 	}
+	if out := p.do(with("do", "tab", "tab", "any")); !strings.Contains(out, "take the wheel first") {
+		t.Fatalf("the agent's tab was changed under it: %s", out)
+	}
 	// A verb in flight stops when the person takes over.
 	waiting := make(chan result, 1)
 	go func() { waiting <- hw(s.name, "wait", "#never", "--timeout", "20s") }()
@@ -65,7 +68,7 @@ func TestThePersonTakesTheWheel(t *testing.T) {
 	x.mu.Lock()
 	log, _ := json.Marshal(x.log)
 	x.mu.Unlock()
-	if strings.Contains(string(log), "unter2") && !strings.Contains(string(log), "document.querySelector") {
+	if strings.Contains(string(log), "unter2") {
 		t.Fatalf("what the person typed was logged: %s", log)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -136,6 +137,15 @@ func TestPrivateAddressesAndOwnPortsAreRefused(t *testing.T) {
 	s.fails(api.ExitBlocked, "blocked", "open", "http://localhost:9222/json")
 }
 
+// A refused https address fails inside the browser with no status and no address, so
+// the host named must be the one the redirect led to, not the one that was opened.
+func TestARedirectToABlockedHostIsABlock(t *testing.T) {
+	srv := httptest.NewServer(http.RedirectHandler("https://blocked.example/in", http.StatusFound))
+	defer srv.Close()
+	s := open(t, "/", "--allow", "localhost")
+	s.fails(api.ExitBlocked, `"blocked.example:443" is blocked`, "open", "http://localhost"+srv.URL[strings.LastIndex(srv.URL, ":"):])
+}
+
 func TestAPageReachesOnlyNamedPortsOfThisMachine(t *testing.T) {
 	var reached atomic.Int32
 	dev := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
@@ -231,9 +241,27 @@ func TestABadCertificateIsAFailure(t *testing.T) {
 
 func TestLimitsOutliveTheHost(t *testing.T) {
 	s := open(t, "/", "--allow", "localhost")
-	kept := readLimits(os.Getenv("HANDWHEEL_HOME"))[s.name]
+	lists, err := readLimits(os.Getenv("HANDWHEEL_HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := lists[s.name]
 	if !slices.Equal(kept.Hosts, []string{"localhost"}) || time.Until(kept.Until) < 23*time.Hour {
 		t.Fatalf("%+v", kept)
+	}
+}
+
+// Starting with no lists would free every session from its own.
+func TestUnreadableLimitsStopTheHost(t *testing.T) {
+	dir := t.TempDir()
+	if m, err := readLimits(dir); err != nil || len(m) != 0 {
+		t.Fatalf("no file yet: %v, %v", m, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "limits.json"), []byte(`{"a":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLimits(dir); err == nil || !strings.Contains(err.Error(), "delete "+dir) {
+		t.Fatalf("a damaged file was passed over: %v", err)
 	}
 }
 

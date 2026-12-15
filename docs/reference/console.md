@@ -37,7 +37,7 @@ JSON body, answered `{"ok":true}` or `{"ok":false,"error":"..."}`.
 - `{"session","do":"comment","ref","name","text"}` gives the agent the person's words with its next result; an empty `ref` is the page as a whole
 - `{"session","do":"keep"}` seals the sign-in of the page on screen; `{"session","do":"forget","host"}` deletes one
 - `{"session","do":"dialog","tab":"<tab id>","yes":true,"text":"what a prompt is answered"}`
-- `{"session","do":"tab","tab":"<tab id>"}`
+- `{"session","do":"tab","tab":"<tab id>"}` shows another tab, and is refused unless the person drives: the agent acts on the tab in front
 - `{"session","do":"mouse","phase":"down|up|move","x","y","button":"left|right|middle|none","clicks":1,"mods":0}`
 - `{"session","do":"wheel","x","y","dx","dy","mods"}`
 - `{"session","do":"key","phase":"down|up","key","code","keyCode","text","mods"}`

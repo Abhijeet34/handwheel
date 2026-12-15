@@ -98,7 +98,6 @@ func (c *Conn) read(r io.Reader) {
 	close(c.Done)
 }
 
-// Call sends one command and decodes its result into out, which may be nil.
 // Flush returns once every event the browser sent before now has been handled. A
 // reply comes after the events sent before it, so one round trip carries them in.
 func (c *Conn) Flush(ctx context.Context) error {
@@ -117,6 +116,7 @@ func (c *Conn) Flush(ctx context.Context) error {
 	}
 }
 
+// Call sends one command and decodes its result into out, which may be nil.
 func (c *Conn) Call(ctx context.Context, session, method string, params, out any) error {
 	if err := ctx.Err(); err != nil {
 		return err // a command already stopped, perhaps by a person, must not act once more

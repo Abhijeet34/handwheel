@@ -3,8 +3,8 @@ package host
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,21 +22,23 @@ type limit struct {
 
 const limitKept = 24 * time.Hour
 
-func readLimits(dir string) map[string]limit {
+// readLimits fails rather than start with no lists: sessions would lose theirs unseen.
+func readLimits(dir string) (map[string]limit, error) {
 	m := map[string]limit{}
-	raw, err := os.ReadFile(filepath.Join(dir, "limits.json"))
+	file := filepath.Join(dir, "limits.json")
+	raw, err := os.ReadFile(file)
 	if err == nil {
 		err = json.Unmarshal(raw, &m)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Printf("the kept limits could not be read: %v", err)
+		return nil, fmt.Errorf("the limits kept for sessions could not be read (%w); delete %s to start with none", err, file)
 	}
 	for n, l := range m {
 		if time.Now().After(l.Until) {
 			delete(m, n)
 		}
 	}
-	return m
+	return m, nil
 }
 
 func (h *host) remember(s *session) {

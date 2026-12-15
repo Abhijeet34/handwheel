@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -111,8 +112,10 @@ func (p Program) Run(args []string, in io.Reader, out, errw io.Writer) int {
 		if len(rest) != 2 {
 			return say(api.Failf(api.ExitUsage, "usage: handwheel forget <site>"))
 		}
-		if err := signin.Forget(api.SiteOf("https://" + rest[1])); err != nil {
+		if err := signin.Forget(api.SiteOf("https://" + rest[1])); errors.Is(err, fs.ErrNotExist) {
 			return say(api.Failf(api.ExitUsage, "no sign-in is kept for %s", rest[1]))
+		} else if err != nil {
+			return say(api.Failf(api.ExitBug, "the sign-in for %s is still kept: %v", rest[1], err))
 		}
 		fmt.Fprintln(out, "ok forgotten")
 		return 0

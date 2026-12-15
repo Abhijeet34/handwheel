@@ -104,7 +104,7 @@ func (t *tab) on(ctx context.Context, n node, fn string, out any, args ...any) e
 		}
 		return errGone
 	}
-	defer t.b.Call(ctx, n.sid, "Runtime.releaseObject", map[string]any{"objectId": obj.Object.ObjectID}, nil) //nolint:errcheck // freed with the page otherwise
+	defer t.b.Send(n.sid, "Runtime.releaseObject", map[string]any{"objectId": obj.Object.ObjectID}) // nothing here needs its answer
 	list := make([]map[string]any, 0, len(args))
 	for _, a := range args {
 		list = append(list, map[string]any{"value": a})
@@ -138,7 +138,7 @@ func (t *tab) answers() bool {
 // navigate loads url and waits for its load event.
 func (t *tab) navigate(ctx context.Context, to string) error {
 	t.mu.Lock()
-	t.status, t.badCert = 0, ""
+	t.status, t.badCert, t.asking = 0, "", ""
 	left := t.loader
 	t.mu.Unlock()
 	var r struct{ FrameID, LoaderID, ErrorText string }
@@ -470,10 +470,10 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	if t.status != 0 && t.status != 200 {
 		r.Text = fmt.Sprintf("HTTP %d", t.status)
 	}
-	status, at := t.status, t.url
+	status, at, asking := t.status, t.url, t.asking
 	t.mu.Unlock()
 	if status == http.StatusForbidden || status == http.StatusBadGateway || (err != nil && strings.Contains(err.Error(), "ERR_TUNNEL_CONNECTION_FAILED")) {
-		for _, u := range []string{hostOf(to), hostOf(at)} {
+		for _, u := range []string{hostOf(to), hostOf(asking), hostOf(at)} {
 			s.mu.Lock()
 			blocked, why := s.seen[u], s.dead[u]
 			s.mu.Unlock()

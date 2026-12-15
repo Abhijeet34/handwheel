@@ -43,7 +43,7 @@ Here the agents are the feeds, and taking the wheel is the take.
 ## Words
 
 - "Take" and "Hand back" on the key; "checkout asks you", "When you are done", "checkout was refused a host" over the desk.
-- "08:57 left, then the agent is told you did not answer."
+- "When the clock runs out, the agent is told you did not answer."
 - A page's question is introduced by "The page at example.com asks".
 
 ## How it was chosen
