@@ -124,9 +124,13 @@ func (h *host) serveThumb(w http.ResponseWriter, r *http.Request) {
 	if t != nil && !fresh {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		var shot struct{ Data []byte }
+		release, err := t.hold(ctx)
 		// No clip and no scale: either makes the browser resize the page for the shot,
 		// which the page would see and the live picture would carry. The console scales it.
-		err := t.call(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 40, "optimizeForSpeed": true}, &shot)
+		if err == nil {
+			err = t.call(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 40, "optimizeForSpeed": true}, &shot)
+			release()
+		}
 		cancel()
 		if err == nil {
 			pic = shot.Data

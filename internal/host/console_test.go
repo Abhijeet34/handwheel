@@ -435,6 +435,7 @@ func TestFingersDriveThePage(t *testing.T) {
 		}
 	}
 	p.do(map[string]any{"session": s.name, "do": "take"})
+	defer p.do(map[string]any{"session": s.name, "do": "handback"}) // or the session cannot be ended
 	phone.ok("wait", "#keys", "--timeout", "10s")
 	phone.ok("wait", "#shot", "--timeout", "10s")
 	phone.ok("eval", "document.querySelector('#frame').scrollIntoView({ block: 'center' }); 1")
@@ -448,7 +449,7 @@ func TestFingersDriveThePage(t *testing.T) {
 		for i, a := range at {
 			pts = append(pts, map[string]any{"x": r[0] + a[0]*r[2], "y": r[1] + a[1]*r[3], "id": i})
 		}
-		if err := c.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": pts}, nil); err != nil {
+		if err := c.placed(ctx, c.sid, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": pts}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -502,4 +503,40 @@ func TestFingersDriveThePage(t *testing.T) {
 	until("a tap on the enlarged picture lands on what is under it, and the pinch was not told", "scrollY === was && saw.length === 3 && Math.abs(saw[2].split(' ')[1] - innerWidth * .25) < innerWidth * .03")
 	p.do(map[string]any{"session": s.name, "do": "handback"})
 	phone.ok("wait", "#shot:not([style*=scale])", "--timeout", "5s")
+}
+
+// The browser puts a click at another scale while it takes a picture of a page whose
+// screen is emulated, and the console takes one of every session for its list.
+func TestAPictureDoesNotMoveAClick(t *testing.T) {
+	s := open(t, "/")
+	s.ok("emulate", "--size", "390x844", "--dpr", "2")
+	s.ok("eval", "window.at = []; addEventListener('mousedown', e => at.push(e.clientX + ',' + e.clientY), true); 1")
+	p, x := enter(t), s.h(t)
+	stop, done := make(chan bool), make(chan int)
+	go func() {
+		n := 0
+		for {
+			select {
+			case <-stop:
+				done <- n
+				return
+			default:
+			}
+			x.mu.Lock()
+			x.thumbAt = time.Time{} // or it is taken once in two seconds
+			x.mu.Unlock()
+			if res, err := p.c.Get(p.u + "/ui/thumb?session=" + s.name); err == nil {
+				res.Body.Close()
+				n++
+			}
+		}
+	}()
+	for range 40 {
+		s.ok("click", "200,700")
+	}
+	close(stop)
+	if n := <-done; n < 10 {
+		t.Fatalf("only %d pictures were taken", n)
+	}
+	s.has("\n40 at 200,700\n", "eval", "at.length + ' at ' + [...new Set(at)].join(' ')")
 }

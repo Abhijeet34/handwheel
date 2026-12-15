@@ -176,7 +176,7 @@ func (b *browser) event(sid, method string, params json.RawMessage) {
 		if i := p.TargetInfo; i.Type == "page" && s != nil {
 			// Known before the next event is read, which may be that it closed.
 			t = &tab{id: i.TargetID, frame: i.TargetID, sid: p.SessionID, s: s, b: b, url: i.URL, title: i.Title, opener: i.OpenerID,
-				refs: map[string]node{}, byNode: map[node]string{}, frames: map[string]string{}, subs: map[string]bool{}, inflight: map[string]bool{}, ready: make(chan struct{})}
+				refs: map[string]node{}, byNode: map[node]string{}, frames: map[string]string{}, subs: map[string]bool{}, inflight: map[string]bool{}, ready: make(chan struct{}), lens: make(chan struct{}, 1)}
 			b.mu.Lock()
 			b.owners[p.SessionID] = t
 			b.mu.Unlock()

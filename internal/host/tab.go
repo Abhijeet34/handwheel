@@ -26,6 +26,7 @@ type tab struct {
 	s       *session
 	b       *browser
 	ready   chan struct{}
+	lens    chan struct{} // holds one while a picture is taken or a place is measured or clicked
 
 	mu       sync.Mutex
 	url      string
@@ -114,6 +115,27 @@ func (t *tab) prepare(ctx context.Context, sid string) {
 	for _, w := range waits {
 		w(ctx, nil) //nolint:errcheck // see above
 	}
+}
+
+// hold keeps pictures and places apart. While the browser takes a picture of a page whose
+// screen is emulated, it measures places, and puts clicks, at another scale.
+func (t *tab) hold(ctx context.Context) (release func(), err error) {
+	select {
+	case t.lens <- struct{}{}:
+		return func() { <-t.lens }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// placed is a call that names or answers with a place on the page.
+func (t *tab) placed(ctx context.Context, sid, method string, params, result any) error {
+	release, err := t.hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return t.b.Call(ctx, sid, method, params, result)
 }
 
 func (t *tab) detached(sid string) {

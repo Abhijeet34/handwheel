@@ -282,7 +282,7 @@ func (t *tab) label(ctx context.Context) (func(), error) {
 			continue
 		}
 		var q struct{ Quads [][]float64 }
-		if t.call(ctx, "DOM.getContentQuads", map[string]any{"backendNodeId": f.n.backend}, &q) != nil || len(q.Quads) == 0 {
+		if t.placed(ctx, t.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": f.n.backend}, &q) != nil || len(q.Quads) == 0 {
 			continue // hidden, so not in the picture
 		}
 		c := q.Quads[0]

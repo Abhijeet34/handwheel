@@ -901,6 +901,7 @@ function fingerUp(e) {
   touch.does = ""; // the finger left after a pinch does nothing until it is lifted
 }
 function letGo() {
+  if (touch.does === "drag") finger(touch.from, "up", 1);
   clearTimeout(touch.hold);
   fingers.clear();
   touch.does = "";

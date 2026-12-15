@@ -28,7 +28,7 @@ func (t *tab) pointed(ctx context.Context, x, y float64) (ref, name string, err 
 		return "", "", err
 	}
 	var hit struct{ BackendNodeID int64 }
-	if err := t.call(ctx, "DOM.getNodeForLocation", map[string]any{"x": int(x + m.CSSVisualViewport.PageX), "y": int(y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
+	if err := t.placed(ctx, t.sid, "DOM.getNodeForLocation", map[string]any{"x": int(x + m.CSSVisualViewport.PageX), "y": int(y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
 		return "", "", errors.New("nothing of the page is there")
 	}
 	n, err := t.via(ctx, node{t.sid, hit.BackendNodeID}, `function () { const e = this.nodeType === 1 ? this : this.parentElement; return e.closest('a, button, input, select, textarea, label, [role]') || e }`)

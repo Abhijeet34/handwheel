@@ -101,7 +101,7 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 			}
 			if err == nil {
 				var q struct{ Quads [][]float64 }
-				err = t.b.Call(ctx, n.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q)
+				err = t.placed(ctx, n.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q)
 				if err == nil && p.I < len(q.Quads) {
 					c := q.Quads[p.I]
 					at := point{(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4}
@@ -298,7 +298,7 @@ func (t *tab) mouse(ctx context.Context, sid, kind string, p point, button strin
 	if kind == "mouseReleased" {
 		buttons = 0
 	}
-	return t.b.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
+	return t.placed(ctx, sid, "Input.dispatchMouseEvent", map[string]any{
 		"type": kind, "x": p.x, "y": p.y, "button": api.FirstOf(button, "none"), "buttons": buttons, "clickCount": clicks, "modifiers": mods}, nil)
 }
 
@@ -385,7 +385,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 	}
 	if data != nil {
 		for _, kind := range []string{"dragEnter", "dragOver", "drop"} {
-			if err := t.b.Call(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
+			if err := t.placed(ctx, n.sid, "Input.dispatchDragEvent", map[string]any{"type": kind, "x": q.x, "y": q.y, "data": data}, nil); err != nil {
 				return err
 			}
 		}
@@ -611,7 +611,7 @@ func (t *tab) focused(ctx context.Context) string {
 }
 
 func (t *tab) wheel(ctx context.Context, p point, dx, dy float64, mods int) error {
-	return t.call(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": p.x, "y": p.y, "deltaX": dx, "deltaY": dy, "modifiers": mods}, nil)
+	return t.placed(ctx, t.sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": p.x, "y": p.y, "deltaX": dx, "deltaY": dy, "modifiers": mods}, nil)
 }
 
 func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byte, error) {
@@ -634,7 +634,7 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 		// Measured by the browser: an element in a frame knows its place in that frame only.
 		var q struct{ Quads [][]float64 }
 		var at [2]float64
-		if err := t.call(ctx, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q); err != nil && ctx.Err() != nil {
+		if err := t.placed(ctx, t.sid, "DOM.getContentQuads", map[string]any{"backendNodeId": n.backend}, &q); err != nil && ctx.Err() != nil {
 			return nil, err
 		}
 		if err := t.eval(ctx, "[scrollX, scrollY]", &at); err != nil {
@@ -670,7 +670,7 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 		p["clip"] = map[string]any{"x": 0, "y": 0, "width": m.CSSContentSize.Width, "height": h, "scale": 1}
 		p["captureBeyondViewport"] = true
 	}
-	if err := t.call(ctx, "Page.captureScreenshot", p, &r); err != nil {
+	if err := t.placed(ctx, t.sid, "Page.captureScreenshot", p, &r); err != nil {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(r.Data)
