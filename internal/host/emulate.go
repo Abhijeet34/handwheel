@@ -54,9 +54,9 @@ func (t *tab) emulate(ctx context.Context, e emulation) error {
 	t.mu.Unlock()
 	var err error
 	if e.W == 0 && e.DPR == 0 && !e.Mobile {
-		err = t.call(ctx, "Emulation.clearDeviceMetricsOverride", nil, nil)
+		err = t.placed(ctx, t.sid, "Emulation.clearDeviceMetricsOverride", nil, nil)
 	} else {
-		err = t.call(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": e.W, "height": e.H, "deviceScaleFactor": e.DPR, "mobile": e.Mobile}, nil)
+		err = t.placed(ctx, t.sid, "Emulation.setDeviceMetricsOverride", map[string]any{"width": e.W, "height": e.H, "deviceScaleFactor": e.DPR, "mobile": e.Mobile}, nil)
 	}
 	if err != nil {
 		return err

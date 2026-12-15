@@ -373,3 +373,58 @@ func TestAQuickTakeAndHandbackIsToldAsAPerson(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestAClickGivenUpLeavesNoButtonDown(t *testing.T) {
+	s := open(t, "/press")
+	for _, c := range [][]string{{"click", "100,400"}, {"drag", "100,400", "200,500"}} {
+		if r := hw(s.name, append(c, "--timeout", "2s")...); r.code == 0 { // the page holds on to the press for longer
+			t.Fatalf("%v: %+v", c, r)
+		}
+		time.Sleep(2500 * time.Millisecond)
+		s.has("\nmousedown,mouseup\n", "eval", "saw.splice(0).join()")
+	}
+}
+
+func TestAPersonsPressEndsWhereItBegan(t *testing.T) {
+	s := open(t, "/press")
+	p := enter(t)
+	do := func(phase string, x int) {
+		t.Helper()
+		if out := p.do(map[string]any{"session": s.name, "do": "mouse", "phase": phase, "x": x, "y": 100, "button": "left", "clicks": 1}); strings.Contains(out, "error") {
+			t.Fatal(out)
+		}
+	}
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	do("down", 400) // the page opens a window, which is then the one in front
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		x := s.h(t)
+		x.mu.Lock()
+		n := len(x.tabs)
+		x.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no window opened")
+		}
+	}
+	do("up", 400)
+	p.do(map[string]any{"session": s.name, "do": "handback"})
+	s.ok("tab", "1")
+	s.has("\nmousedown,mouseup,click\n", "eval", "saw.join()")
+
+	// A second button pressed and let up last is the only one a browser names.
+	s.ok("reload")
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	do("down", 100)
+	p.do(map[string]any{"session": s.name, "do": "mouse", "phase": "up", "x": 100, "y": 100, "button": "right", "clicks": 1})
+	p.do(map[string]any{"session": s.name, "do": "handback"})
+	s.has("\nmousedown,mouseup,click\n", "eval", "saw.join()")
+
+	// One that never ends, as when the console lost its host, is ended for them.
+	s.ok("reload")
+	p.do(map[string]any{"session": s.name, "do": "take"})
+	do("down", 100)
+	p.do(map[string]any{"session": s.name, "do": "handback"})
+	s.has("\nmousedown,mouseup\n", "eval", "saw.join()")
+}

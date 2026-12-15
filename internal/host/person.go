@@ -157,6 +157,11 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 	if t == nil {
 		return errors.New("no page is open")
 	}
+	if o.Do == "mouse" || o.Do == "wheel" {
+		if t, o.Button = s.pressing(t, o.Do, o.Phase, o.Button); t == nil {
+			return nil
+		}
+	}
 	switch o.Do {
 	case "mouse":
 		kind := map[string]string{"down": "mousePressed", "up": "mouseReleased", "move": "mouseMoved"}[o.Phase]
@@ -196,4 +201,41 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		return t.call(ctx, "Page.navigate", map[string]any{"url": to}, nil)
 	}
 	return errors.New("unknown request")
+}
+
+// press is a button the person holds down, and the tab it went down in.
+type press struct {
+	t      *tab
+	button string
+}
+
+// pressing says which tab and button a mouse order is for: until a button is let up, the
+// ones it went down with, though a window may have opened over the tab, and though a browser
+// names only the last of several buttons. The tab is nil for a button let up that was not
+// down, and for a person who has just handed back. A press whose end never came, as when the console lost its host, ends first.
+func (s *session) pressing(t *tab, do, phase, button string) (*tab, string) {
+	s.mu.Lock()
+	if !s.human {
+		s.mu.Unlock()
+		return nil, ""
+	}
+	was := s.pressed
+	held := do == "mouse" && (phase == "up" || phase == "move" && button != "" && button != "none")
+	if held && was != nil {
+		t, button = was.t, was.button
+	}
+	if phase == "up" && was == nil {
+		t = nil
+	}
+	if !held || phase == "up" {
+		s.pressed = nil
+	}
+	if do == "mouse" && phase == "down" {
+		s.pressed = &press{t, button}
+	}
+	s.mu.Unlock()
+	if was != nil && !held {
+		was.t.letUp(was.t.sid, was.button)
+	}
+	return t, button
 }

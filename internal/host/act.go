@@ -191,7 +191,7 @@ func (t *tab) overInner(ctx context.Context, n node, p point) string {
 	var m struct {
 		CSSVisualViewport struct{ PageX, PageY, ClientWidth, ClientHeight float64 }
 	}
-	if err := t.b.Call(ctx, n.sid, "Page.getLayoutMetrics", nil, &m); err != nil {
+	if err := t.placed(ctx, n.sid, "Page.getLayoutMetrics", nil, &m); err != nil {
 		return "its frame does not answer"
 	}
 	if v := m.CSSVisualViewport; p.x < 0 || p.y < 0 || p.x >= v.ClientWidth || p.y >= v.ClientHeight {
@@ -199,7 +199,7 @@ func (t *tab) overInner(ctx context.Context, n node, p point) string {
 		return "its frame is outside the visible page"
 	}
 	var hit struct{ BackendNodeID int64 }
-	if err := t.b.Call(ctx, n.sid, "DOM.getNodeForLocation", map[string]any{"x": int(p.x + m.CSSVisualViewport.PageX), "y": int(p.y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
+	if err := t.placed(ctx, n.sid, "DOM.getNodeForLocation", map[string]any{"x": int(p.x + m.CSSVisualViewport.PageX), "y": int(p.y + m.CSSVisualViewport.PageY)}, &hit); err != nil {
 		return "its frame is outside the visible page"
 	}
 	if t.together(ctx, n, node{n.sid, hit.BackendNodeID}) {
@@ -310,15 +310,32 @@ func (t *tab) click(ctx context.Context, target, button string, clicks int) erro
 	if err := t.mouse(ctx, n.sid, "mouseMoved", p, "", 0, 0); err != nil {
 		return err
 	}
+	down := false
+	defer func() {
+		if down { // stopped halfway, perhaps by a person who now drives this page
+			t.letUp(n.sid, button)
+		}
+	}()
 	for i := 1; i <= clicks; i++ {
+		down = true
 		if err := t.mouse(ctx, n.sid, "mousePressed", p, button, i, 0); err != nil {
 			return err
 		}
 		if err := t.mouse(ctx, n.sid, "mouseReleased", p, button, i, 0); err != nil {
 			return err
 		}
+		down = false
 	}
 	return nil
+}
+
+// letUp ends a press that will not be finished. It does so off the page, so that nothing
+// is clicked and nothing carried is dropped. Off the page is off it at any scale, so it
+// does not wait for a picture, and is sent though the page is too busy to answer.
+func (t *tab) letUp(sid, button string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	t.b.Call(ctx, sid, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": -1, "y": -1, "button": api.FirstOf(button, "left"), "buttons": 0, "clickCount": 1}, nil) //nolint:errcheck // best effort on a page that may be gone
 }
 
 // drag presses on one element and lets go on another. A page that uses the
@@ -354,17 +371,22 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 			}
 		}
 		if down {
-			t.mouse(c, n.sid, "mouseReleased", at, "left", 1, 0) //nolint:errcheck // best effort on a page that may be gone
+			t.letUp(n.sid, "left")
 		}
 		t.b.Call(c, n.sid, "Input.setInterceptDrags", map[string]any{"enabled": false}, nil) //nolint:errcheck // same
 	}()
 	if err := t.mouse(ctx, n.sid, "mouseMoved", p, "", 0, 0); err != nil {
 		return err
 	}
+	down = true // even if its answer does not come
 	if err := t.mouse(ctx, n.sid, "mousePressed", p, "left", 1, 0); err != nil {
 		return err
 	}
-	down = true
+	letGo := func() error {
+		err := t.mouse(ctx, n.sid, "mouseReleased", at, "left", 1, 0)
+		down = err != nil
+		return err
+	}
 	for i := 1.0; i <= 3; i++ { // past the distance at which a press becomes a drag
 		at = point{p.x + 4*i, p.y + 4*i}
 		if err := t.mouse(ctx, n.sid, "mouseMoved", at, "left", 0, 0); err != nil {
@@ -390,7 +412,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 			}
 		}
 		at, dropped = q, true
-		return nil
+		return letGo()
 	}
 	dropped = true
 	for i := 1.0; i <= 5; i++ {
@@ -399,7 +421,7 @@ func (t *tab) drag(ctx context.Context, from, to string) error {
 			return err
 		}
 	}
-	return nil
+	return letGo()
 }
 
 // fill sets a field as typing would: focus, select what is there, insert. Pickers
@@ -670,10 +692,7 @@ func (t *tab) shot(ctx context.Context, format, target string, full bool) ([]byt
 		p["clip"] = map[string]any{"x": 0, "y": 0, "width": m.CSSContentSize.Width, "height": h, "scale": 1}
 		p["captureBeyondViewport"] = true
 	}
-	if err := t.placed(ctx, t.sid, "Page.captureScreenshot", p, &r); err != nil {
-		return nil, err
-	}
-	return base64.StdEncoding.DecodeString(r.Data)
+	return t.picture(ctx, p)
 }
 
 // evalText runs the agent's JavaScript and renders its value.

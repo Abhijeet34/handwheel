@@ -138,6 +138,38 @@ func (t *tab) placed(ctx context.Context, sid, method string, params, result any
 	return t.b.Call(ctx, sid, method, params, result)
 }
 
+// picture takes one of the page. The browser goes on with it when the caller has given up,
+// so places are kept from it until it is done, or 5 seconds have shown that the page is stuck.
+func (t *tab) picture(ctx context.Context, params map[string]any) ([]byte, error) {
+	release, err := t.hold(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type taken struct {
+		data []byte
+		err  error
+	}
+	got := make(chan taken, 1)
+	limit := 5 * time.Second
+	if by, ok := ctx.Deadline(); ok {
+		limit = max(limit, time.Until(by))
+	}
+	go func() {
+		defer release()
+		c, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		var r struct{ Data []byte }
+		err := t.call(c, "Page.captureScreenshot", params, &r)
+		got <- taken{r.Data, err}
+	}()
+	select {
+	case p := <-got:
+		return p.data, p.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (t *tab) detached(sid string) {
 	if sid == t.sid {
 		t.mu.Lock()

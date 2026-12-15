@@ -608,6 +608,7 @@ function watchFrames() {
 function pick(id) {
   if (picked !== id) {
     releaseKeys();
+    letGo();
     commenting(false);
   }
   picked = id;

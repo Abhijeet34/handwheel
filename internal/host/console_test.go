@@ -512,29 +512,36 @@ func TestAPictureDoesNotMoveAClick(t *testing.T) {
 	s.ok("emulate", "--size", "390x844", "--dpr", "2")
 	s.ok("eval", "window.at = []; addEventListener('mousedown', e => at.push(e.clientX + ',' + e.clientY), true); 1")
 	p, x := enter(t), s.h(t)
-	stop, done := make(chan bool), make(chan int)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan int)
+	defer stop()
 	go func() {
 		n := 0
-		for {
-			select {
-			case <-stop:
-				done <- n
-				return
-			default:
-			}
+		for i := 0; ctx.Err() == nil; i++ {
 			x.mu.Lock()
 			x.thumbAt = time.Time{} // or it is taken once in two seconds
 			x.mu.Unlock()
-			if res, err := p.c.Get(p.u + "/ui/thumb?session=" + s.name); err == nil {
+			c, cancel := context.WithCancel(ctx)
+			if i%2 == 1 { // a console that leaves does not stop the picture it asked for
+				c, cancel = context.WithTimeout(ctx, 10*time.Millisecond)
+			}
+			r, _ := http.NewRequestWithContext(c, "GET", p.u+"/ui/thumb?session="+s.name, nil)
+			if res, err := p.c.Do(r); err == nil {
 				res.Body.Close()
+			}
+			cancel()
+			x.mu.Lock()
+			if !x.thumbAt.IsZero() {
 				n++
 			}
+			x.mu.Unlock()
 		}
+		done <- n
 	}()
 	for range 40 {
 		s.ok("click", "200,700")
 	}
-	close(stop)
+	stop()
 	if n := <-done; n < 10 {
 		t.Fatalf("only %d pictures were taken", n)
 	}

@@ -45,6 +45,7 @@ type session struct {
 	comments           []string  // what the person said about the page, for the next result
 	script             []string  // the commands that worked, to repeat with run
 	asked, took        time.Time // when the agent began to wait, and the person to drive
+	pressed            *press    // the person's mouse button that is down, until it is let up
 	askBy              time.Time // when the agent stops waiting; zero with no limit
 	thumb              []byte    // the last small still of its page, for the console
 	thumbAt            time.Time
@@ -343,8 +344,11 @@ func (t *tab) show(was *tab) {
 	}
 	// From about the third headless window on, the browser goes on treating the tab it has
 	// just activated as hidden. Only this was found to make it draw.
-	var hidden bool
-	if t.eval(ctx, "document.visibilityState === 'hidden'", &hidden) == nil && hidden {
+	// A page too busy to say is taken to be hidden: the browser hears this without it.
+	asked, done := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer done()
+	hidden := true
+	if err := t.eval(asked, "document.visibilityState === 'hidden'", &hidden); err != nil || hidden {
 		t.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil) //nolint:errcheck // a command still runs on a tab that stays hidden
 	}
 }

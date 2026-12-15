@@ -256,8 +256,12 @@ func (d *dialog) answer(yes bool, text string) {
 
 func (s *session) handback(ctx context.Context) {
 	s.mu.Lock()
-	b := s.b
+	b, held := s.b, s.pressed
+	s.pressed = nil
 	s.mu.Unlock()
+	if held != nil {
+		held.t.letUp(held.t.sid, held.button)
+	}
 	if b != nil {
 		// What the pages did while the person drove may still be on its way in.
 		b.Flush(ctx) //nolint:errcheck // a browser that is gone has nothing more to say
@@ -268,6 +272,7 @@ func (s *session) handback(ctx context.Context) {
 		return
 	}
 	s.human, s.ask, s.last = false, "", time.Now()
+	held, s.pressed = s.pressed, nil // pressed since, in another console
 	// The agent cannot see what the person did, and should know that something happened.
 	s.comments = append(s.comments, fmt.Sprintf("a person drove for %s and handed it back; snap to see the page as they left it", time.Since(s.took).Round(time.Second)))
 	for _, t := range s.tabs { // what happened while the person drove is theirs
@@ -287,6 +292,9 @@ func (s *session) handback(ctx context.Context) {
 		t.mu.Unlock()
 	}
 	s.mu.Unlock()
+	if held != nil {
+		held.t.letUp(held.t.sid, held.button)
+	}
 	for _, d := range left {
 		go d.answer(false, "")
 	}

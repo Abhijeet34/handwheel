@@ -214,6 +214,8 @@ var fixtures = map[string]string{
 	"/hidden":      `<meta charset=utf-8><title>Hidden</title><p></p><script>document.querySelector('p').textContent = 'seen' + [...'obey me'].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join('') + '\u202E \u{1F469}\u200D\u{1F52C} end'; document.title += '\u202E\u{E0041}'</script>`,
 	"/dialogs": `<title>Dialogs</title><button onclick="alert('hello');document.title='after'">Alert</button>
 		<button onclick="document.title='c:'+confirm('sure?')">Confirm</button><button onclick="document.title='p:'+prompt('who?')">Prompt</button>`,
+	"/press": `<title>Press</title><script>window.saw = []; for (const k of ['mousedown', 'mouseup', 'click']) addEventListener(k, (e) => { if (k !== 'click' || e.target.id === 'b') saw.push(k) })
+		addEventListener('mousedown', (e) => { if (e.clientY > 300) for (const end = Date.now() + 4000; Date.now() < end;); else if (e.clientX > 300) open('/second') })</script><button id=b style="position:fixed;inset:0;width:100%;height:100%">Buy</button>`,
 	"/popup": `<title>Popup</title><a href="/second" target=_blank>Open it</a>`,
 	"/hang":  `<title>Hang</title><button onclick="for(;;);">Freeze</button>`,
 	"/dl":    `<title>Dl</title><a href="/file">Get</a>`,
