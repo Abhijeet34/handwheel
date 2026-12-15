@@ -125,7 +125,7 @@ func (s *session) renew() error {
 			s.mu.Lock()
 			s.shown = t
 			s.mu.Unlock()
-			t.show() // behind another tab it would not be drawn, and would not place the cursor
+			t.show(nil) // behind another tab it would not be drawn, and would not place the cursor
 		}
 		o.mu.Lock()
 		to, emu := o.url, o.emu

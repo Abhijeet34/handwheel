@@ -180,6 +180,13 @@ func (b *browser) event(sid, method string, params json.RawMessage) {
 			b.mu.Lock()
 			b.owners[p.SessionID] = t
 			b.mu.Unlock()
+		} else if i.Type == "iframe" && parent != nil {
+			b.mu.Lock()
+			b.owners[p.SessionID] = parent
+			b.mu.Unlock()
+			parent.mu.Lock()
+			parent.frames[i.TargetID] = p.SessionID // an out-of-process frame's target id is its frame id
+			parent.mu.Unlock()
 		}
 		// On its own goroutine: attaching sends commands, and events must keep flowing.
 		go b.attached(p.SessionID, p.TargetInfo, parent, t)
@@ -239,12 +246,6 @@ func (b *browser) attached(sid string, info targetInfo, parent, t *tab) {
 		t.prepare(ctx, sid)
 		close(t.ready)
 	case info.Type == "iframe" && parent != nil:
-		b.mu.Lock()
-		b.owners[sid] = parent
-		b.mu.Unlock()
-		parent.mu.Lock()
-		parent.frames[info.TargetID] = sid // an out-of-process frame's target id is its frame id
-		parent.mu.Unlock()
 		parent.prepare(ctx, sid)
 	default:
 		b.Call(ctx, sid, "Runtime.runIfWaitingForDebugger", nil, nil)                     //nolint:errcheck // a target that closed needs no resume

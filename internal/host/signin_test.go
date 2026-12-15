@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -132,4 +133,19 @@ func TestOldRequestsKeepTheirNumbers(t *testing.T) {
 	}
 	s.has("real", "net", n[1])
 	s.fails(api.ExitUsage, "lists", "net", "1")
+}
+
+func TestAForgetThatFailsSaysItIsStillKept(t *testing.T) {
+	const host = "stuck.example"
+	in := filepath.Join(signin.File(host), "x") // a folder with something in it cannot be removed
+	if err := os.MkdirAll(in, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(signin.File(host))
+	if r := hw("x", "forget", host); r.code == 0 || !strings.Contains(r.err, "still kept") {
+		t.Fatalf("%+v", r)
+	}
+	if r := hw("x", "forget", "never.example"); !strings.Contains(r.err, "no sign-in is kept") {
+		t.Fatalf("%+v", r)
+	}
 }

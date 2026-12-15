@@ -21,6 +21,7 @@ var reads = words("script html data snap text eval shot log net tabs cookies css
 // one resolves a target without needing it clickable, waiting for it to exist.
 func (t *tab) one(ctx context.Context, target string) (node, error) {
 	for {
+		began := time.Now()
 		n, err := t.locate(ctx, target)
 		if err != nil && !errors.Is(err, cdp.ErrGone) && ctx.Err() != nil {
 			return node{}, t.timeout(target, errNone) // cut off while looking: what was not found says more than the clock
@@ -31,7 +32,7 @@ func (t *tab) one(ctx context.Context, target string) (node, error) {
 		select {
 		case <-ctx.Done():
 			return node{}, t.timeout(target, errNone)
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(rest(began)):
 		}
 	}
 }
@@ -397,6 +398,7 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 		return api.Failf(api.ExitUsage, "usage: handwheel %s", api.Commands["wait"].Use)
 	}
 	for {
+		began := time.Now()
 		done, err := ok()
 		if done && err == nil {
 			return nil
@@ -421,7 +423,7 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 				return api.Failf(api.ExitTimeout, "waited for %s%s; it did not happen%s", what, gone, busy)
 			}
 			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
+		case <-time.After(rest(began)):
 		}
 	}
 }

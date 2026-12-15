@@ -356,3 +356,20 @@ func TestHandingBackLeavesTheAgentAWord(t *testing.T) {
 		}
 	}
 }
+
+func TestAQuickTakeAndHandbackIsToldAsAPerson(t *testing.T) {
+	s := open(t, "/")
+	x := s.h(t)
+	got := make(chan result, 1)
+	go func() { got <- hw(s.name, "wait", "#never", "--timeout", "20s") }()
+	for !theHost().busy(s.name) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	x.mu.Lock() // a whole drive, over before the command has stopped
+	x.turns++
+	x.stop()
+	x.mu.Unlock()
+	if r := <-got; r.code != api.ExitHuman || !strings.Contains(r.err, "a person took the wheel") {
+		t.Fatalf("%+v", r)
+	}
+}

@@ -1,10 +1,12 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,8 +51,40 @@ func TestTheTabInUseIsTheOneShown(t *testing.T) {
 	s := open(t, "/")
 	s.ok("open", site+"/second", "--new")
 	s.has("visible", "eval", "document.visibilityState")
-	s.ok("tab", "1")
-	s.has("visible", "eval", "document.visibilityState")
+	for range 10 { // the browser tells the page a moment after it switches
+		s.ok("tab", "1")
+		s.has("visible", "eval", "document.visibilityState")
+		s.ok("tab", "2")
+		s.has("visible", "eval", "document.visibilityState")
+	}
+}
+
+// The browser stops drawing a headless tab once a few windows are open, and an animation
+// or a lazy list in it then never moves.
+func TestEverySessionsTabIsDrawn(t *testing.T) {
+	const frames = "new Promise(r => { let n = 0; const f = () => { n++; requestAnimationFrame(f) }; requestAnimationFrame(f); setTimeout(() => r(document.visibilityState + (n > 1 ? ' drawn' : ' still')), 400) })"
+	var all []sess
+	for i := range 5 {
+		s := sess{t, fmt.Sprintf("drawn-%d", i)}
+		t.Cleanup(func() { hw(s.name, "end") })
+		s.ok("open", site+"/")
+		all = append(all, s)
+	}
+	for _, s := range all {
+		s.has("visible drawn", "eval", frames)
+		s.ok("open", site+"/second", "--new")
+	}
+	for _, n := range []string{"2", "1", "2"} {
+		for _, s := range all {
+			s.ok("tab", n)
+			s.has("visible drawn", "eval", frames)
+		}
+	}
+	x := all[4].h(t)
+	var left string
+	if err := x.tabs[0].eval(context.Background(), "document.visibilityState", &left); err != nil || left != "hidden" {
+		t.Fatalf("the tab left behind is %q, %v", left, err)
+	}
 }
 
 func TestADownloadIsNotToldAsNoChange(t *testing.T) {
@@ -201,5 +235,59 @@ func TestATypoDoesNotEndASessionThatIsOpening(t *testing.T) {
 	<-done
 	if !there {
 		t.Fatal("a mistyped command ended the session another was opening")
+	}
+}
+
+func TestAFrameThatLeftAtOnceIsForgotten(t *testing.T) {
+	s := open(t, "/")
+	at, err := s.h(t).page()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 { // the two arrive together when a page adds a frame and takes it away
+		id := fmt.Sprintf("gone-%d", i)
+		at.b.event(at.sid, "Target.attachedToTarget", fmt.Appendf(nil, `{"sessionId":%q,"targetInfo":{"targetId":%q,"type":"iframe"}}`, id, id))
+		at.b.event(at.sid, "Target.detachedFromTarget", fmt.Appendf(nil, `{"sessionId":%q}`, id))
+	}
+	time.Sleep(300 * time.Millisecond)
+	at.mu.Lock()
+	defer at.mu.Unlock()
+	if len(at.frames) != 0 {
+		t.Fatalf("%d frames are still listed", len(at.frames))
+	}
+}
+
+func TestABrowserThatIsSlowToStartHoldsUpNobodyElse(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		t.Skip("no display to open a window on")
+	}
+	s := open(t, "/")
+	h := theHost() // a window an earlier test left would be used again
+	h.bmu.Lock()
+	old := h.browsers[true]
+	h.bmu.Unlock()
+	if old != nil {
+		old.kill()
+		<-old.Done
+	}
+	slow := filepath.Join(t.TempDir(), "slow")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 4\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HANDWHEEL_BROWSER", slow)
+	started := make(chan result, 1)
+	go func() { started <- hw(s.name+"-slow", "open", site+"/", "--headed") }()
+	time.Sleep(500 * time.Millisecond)
+	began := time.Now()
+	s.ok("status")
+	if r := hw(s.name+"-other", "open", site+"/"); r.code != 0 {
+		t.Errorf("another session: %+v", r)
+	}
+	if d := time.Since(began); d > 2500*time.Millisecond {
+		t.Errorf("status and an open waited %v for another browser", d)
+	}
+	hw(s.name+"-other", "end")
+	if r := <-started; r.code == 0 {
+		t.Errorf("a browser that never answered: %+v", r)
 	}
 }

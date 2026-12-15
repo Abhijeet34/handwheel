@@ -74,6 +74,7 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 	var n node
 	for {
 		var err error
+		began := time.Now()
 		if !still { // found once, only its place is in question: a role is looked up in the whole tree
 			n, err = t.locate(ctx, target)
 		}
@@ -132,7 +133,7 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 		if ctx.Err() == nil && (why == nil || !errors.Is(err, errMoving)) { // each check begins with it; what was found before says more
 			why = err
 		}
-		pause := 50 * time.Millisecond
+		pause := rest(began)
 		if still {
 			pause = 16 * time.Millisecond
 		}
@@ -142,6 +143,12 @@ func (t *tab) aim(ctx context.Context, target string) (node, point, error) {
 		case <-time.After(pause):
 		}
 	}
+}
+
+// rest is how long to wait before looking again: as long as the look took, within
+// bounds, because finding a role reads the whole page and 1000 links take a quarter second.
+func rest(began time.Time) time.Duration {
+	return min(max(time.Since(began), 50*time.Millisecond), 500*time.Millisecond)
 }
 
 var pointForm = regexp.MustCompile(`^\d{1,5},\d{1,5}$`)
@@ -577,16 +584,26 @@ func (t *tab) focused(ctx context.Context) string {
 		kids = append(kids, [2]string{f, s})
 	}
 	t.mu.Unlock()
-	for _, k := range kids {
+	// All at once: a frame that is stuck must not hold up the keys meant for another.
+	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	has := make(chan string, len(kids))
+	ask := func(k [2]string) string {
 		sid := k[1]
-		// A frame that is stuck must not hold up the keys meant for another.
-		ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		defer cancel()
 		// Asked in a world the frame cannot reach: it could claim the keyboard otherwise.
 		var w struct{ ExecutionContextID int }
 		var r evalReply
 		if t.b.Call(ctx, sid, "Page.createIsolatedWorld", map[string]any{"frameId": k[0], "worldName": "handwheel"}, &w) == nil &&
 			t.b.Call(ctx, sid, "Runtime.evaluate", map[string]any{"contextId": w.ExecutionContextID, "expression": "document.hasFocus() && !!document.activeElement && document.activeElement !== document.body", "returnByValue": true}, &r) == nil && string(r.Result.Value) == "true" {
+			return sid
+		}
+		return ""
+	}
+	for _, k := range kids {
+		go func() { has <- ask(k) }()
+	}
+	for range kids {
+		if sid := <-has; sid != "" {
 			return sid
 		}
 	}

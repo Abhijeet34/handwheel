@@ -322,21 +322,31 @@ func (s *session) page() (*tab, error) {
 		s.mu.Unlock()
 		return nil, api.Failf(api.ExitHost, "no page is open; run `handwheel open <url>`")
 	}
-	hidden := s.shown != t
+	was := s.shown
 	s.shown = t
 	s.mu.Unlock()
-	if hidden {
-		t.show()
+	if was != t {
+		t.show(was)
 	}
 	return t, nil
 }
 
 // show makes this the tab its window displays. A tab behind another draws nothing:
-// its animations stand still and the console has no picture of it.
-func (t *tab) show() {
+// its animations stand still and the console has no picture of it. was is the tab shown
+// until now, or nil.
+func (t *tab) show(was *tab) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	t.b.Call(ctx, "", "Target.activateTarget", map[string]any{"targetId": t.id}, nil) //nolint:errcheck // a tab that just closed is found gone by its caller
+	if was != nil {
+		was.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": false}, nil) //nolint:errcheck // it may have closed
+	}
+	// From about the third headless window on, the browser goes on treating the tab it has
+	// just activated as hidden. Only this was found to make it draw.
+	var hidden bool
+	if t.eval(ctx, "document.visibilityState === 'hidden'", &hidden) == nil && hidden {
+		t.call(ctx, "Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}, nil) //nolint:errcheck // a command still runs on a tab that stays hidden
+	}
 }
 
 func (s *session) close() {

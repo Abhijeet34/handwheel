@@ -52,6 +52,7 @@ type host struct {
 	bmu      sync.Mutex
 	browsers map[bool]*browser
 	unused   map[bool]time.Time
+	starting map[bool]chan struct{} // holds one while a browser of that kind starts; bmu is not held for that long
 	subs     map[chan []byte]bool
 	held     atomic.Int64         // bytes of uploads in memory
 	big      chan struct{}        // held while a large request is read
@@ -101,7 +102,7 @@ func Run(inherited bool, allow string) error {
 		return err
 	}
 	h := &host{token: api.Secret(), cookie: api.Secret(), path: "/" + api.Secret() + "/", lists: lists, big: make(chan struct{}, 1), sessions: map[string]*session{}, browsers: map[bool]*browser{},
-		unused: map[bool]time.Time{}, subs: map[chan []byte]bool{}, keys: map[string]time.Time{}, last: time.Now(), showConsole: openURL}
+		unused: map[bool]time.Time{}, starting: map[bool]chan struct{}{true: make(chan struct{}, 1), false: make(chan struct{}, 1)}, subs: map[chan []byte]bool{}, keys: map[string]time.Time{}, last: time.Now(), showConsole: openURL}
 	if allow != "" {
 		p := &egress.Policy{}
 		if err := p.Restrict(strings.Split(allow, ",")); err != nil {
@@ -224,6 +225,9 @@ func (h *host) shutdown() {
 	for _, s := range all {
 		h.end(s, "the host stopped")
 	}
+	for _, c := range h.starting { // one that is starting is stopped too, and none starts after
+		c <- struct{}{}
+	}
 	h.bmu.Lock()
 	defer h.bmu.Unlock()
 	for _, b := range h.browsers {
@@ -237,17 +241,26 @@ func (h *host) shutdown() {
 }
 
 func (h *host) browser(ctx context.Context, headed bool) (*browser, error) {
+	select {
+	case h.starting[headed] <- struct{}{}:
+		defer func() { <-h.starting[headed] }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	h.bmu.Lock()
-	defer h.bmu.Unlock()
 	h.unused[headed] = time.Now()
-	if b := h.browsers[headed]; b != nil && b.alive() {
+	b := h.browsers[headed]
+	h.bmu.Unlock()
+	if b != nil && b.alive() {
 		return b, nil
 	}
 	b, err := startBrowser(ctx, headed)
 	if err != nil {
 		return nil, err
 	}
-	h.browsers[headed] = b
+	h.bmu.Lock()
+	h.browsers[headed], h.unused[headed] = b, time.Now()
+	h.bmu.Unlock()
 	h.logf("started %s (headed %v)", b.version, headed)
 	return b, nil
 }
