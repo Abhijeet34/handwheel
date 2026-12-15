@@ -69,6 +69,9 @@ func init() {
 		<a href=/file download>Get it</a><script>root.addEventListener('click', () => {}); card.addEventListener('click', () => {})</script>`
 	fixtures["/biggrid"] = `<title>Big</title><div role=grid id=g></div><script>g.innerHTML = Array.from({length: 300}, (_, i) => '<div role=row aria-rowindex=' + (i + 1) + '><i role=gridcell aria-colindex=1001>x</i></div>').join('')</script>`
 	fixtures["/live"] = `<title>Live</title><p id=log>-</p><script>fetch('/trickle').then(async (r) => { for (const b = r.body.getReader(); !(await b.read()).done;) log.textContent = 'some' })</script>`
+	fixtures["/slowframes"] = `<title>Slow</title><style>#slide{position:absolute;top:60px;animation:m 1500ms linear}@keyframes m{from{left:0}to{left:600px}}</style><button id=slide onclick="document.title = this.getAnimations().length ? 'early' : 'slid'">Slide</button>
+		<div style="position:fixed;inset:0;pointer-events:none;animation:h 1500ms linear;backdrop-filter:blur(60px)"></div><style>@keyframes h{from{backdrop-filter:blur(60px) hue-rotate(0deg)}to{backdrop-filter:blur(90px) hue-rotate(360deg)}}</style>
+		<script>for (let i = 0; i < 60; i++) document.body.append(Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;pointer-events:none;backdrop-filter:blur(' + (40 + i) + 'px)' }))</script>`
 	fixtures["/linkgone"] = `<title>L</title><a href="/404">Lost</a>`
 }
 
@@ -492,5 +495,14 @@ func TestHeadersThatSignInAreKeptBack(t *testing.T) {
 		if out := headers(map[string]string{h: "SECRET"}); strings.Contains(out[0], "SECRET") {
 			t.Error(out)
 		}
+	}
+}
+
+// A machine with much to paint draws seldom, and between two frames everything seems to be at rest.
+func TestWhatMovesOnASlowPageIsNotTakenForStill(t *testing.T) {
+	s := open(t, "/slowframes")
+	for range 3 {
+		s.has(`"slid"`, "click", "#slide")
+		s.ok("reload")
 	}
 }

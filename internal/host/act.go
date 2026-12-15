@@ -79,6 +79,19 @@ const probe = `function (first, fill) {
   return { wait: 'it is covered by <' + hit.localName + (hit.id ? '#' + hit.id : c) + '>' }
 }`
 
+// drawn waits until what moves on the page has had the time to: its timers a turn, and the
+// page a new frame, as between two of them everything seems to be at rest. An animation about
+// to begin stands where it starts until the browser has taken it up, and for a frame more.
+// A page that draws nothing for a second, as a frame out of sight, is taken as it is.
+const drawn = `function () {
+  if (document.hidden) return true
+  const after = (ms) => new Promise((done) => setTimeout(done, ms))
+  const frame = () => new Promise((done) => requestAnimationFrame(done))
+  const begins = document.getAnimations().filter((a) => a.pending).map((a) => a.ready.catch(() => {}))
+  const turn = begins.length ? Promise.all(begins).then(frame).then(frame) : Promise.all([after(16), frame()])
+  return Promise.race([turn, after(1000)]).then(() => true)
+}`
+
 type point struct{ x, y float64 }
 
 // aim waits until target is one element that can take a click, and returns where.
@@ -177,7 +190,10 @@ func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point,
 		}
 		pause := rest(began)
 		if still {
-			pause = 16 * time.Millisecond
+			pause = 0
+			if t.on(ctx, n, drawn, nil) != nil { // the next look says what is wrong
+				pause = 16 * time.Millisecond
+			}
 		}
 		select {
 		case <-ctx.Done():
