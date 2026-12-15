@@ -3,13 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", docs/**, .github/brand/**] # nothing here is built or tested
   pull_request:
   workflow_call: # a release runs the same checks
   workflow_dispatch: # before a tag: one green run does not show up a test that fails now and then
     inputs:
       runs:
-        description: One run on each system for every number in this list
-        default: "[1,2,3,4,5,6,7,8,9,10]"
+        description: One run of each build on each system for every number in this list
+        default: "[1,2,3,4,5]" # ten on each system
   schedule:
     - cron: "41 5 * * 1" # a new browser version can break this with no commit here
 
@@ -18,19 +19,21 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true # a newer commit, or the long check of this one, makes a run needless
 
 jobs:
   checks:
     name: checks (${{ matrix.os }}, ${{ matrix.build }})
     strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest] # both images carry Chrome
-        # Side by side rather than one after the other: the release is built without cgo,
-        # and the race detector needs it.
-        build: [race, release]
-        run: ${{ fromJSON(inputs.runs || '[1]') }}
+      # Before a tag one failure already decides it, so the rest are not run.
+      fail-fast: ${{ inputs.runs != '' }}
+      # A commit meets each system and each build once, in two jobs; before a tag every
+      # pairing runs, many times. The release is built without cgo, which the race detector
+      # needs. Both images carry Chrome.
+      matrix: >-
+        ${{ fromJSON(inputs.runs
+        && format('{{"os":["ubuntu-24.04","macos-latest"],"build":["race","release"],"run":{0}}}', inputs.runs)
+        || '{"include":[{"os":"ubuntu-24.04","build":"race"},{"os":"macos-latest","build":"release"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:

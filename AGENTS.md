@@ -27,7 +27,8 @@ go build -trimpath -o handwheel ./cmd/handwheel
 
 `scripts/dist.sh v0.1.0` builds the release archives into `dist/`.
 A pushed tag such as `v0.1.0` does the same in CI and leaves a draft release for a person to publish.
-Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system; one failure is a defect to fix, not a run to repeat.
+Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system and stops at the first failure, which is a defect to fix, not a run to repeat.
+Run it once, when the commit to be tagged is final: it is 20 jobs, and a push is two.
 
 ## Test
 
@@ -35,8 +36,9 @@ Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system; 
 gofmt -l . && go vet ./... && go test ./...
 ```
 
-It takes about 80 seconds and needs Chrome, Brave, Chromium or Edge.
+It takes about 160 seconds and needs Chrome, Brave, Chromium or Edge.
 A browser cannot start inside most agent sandboxes, so run the tests outside one.
+While you work, run only the tests of what you changed (`go test ./internal/host -run Takeover`), and the whole suite once before a commit.
 Run `go test -race ./...` after touching anything two goroutines share.
 Run `go test -run - -bench . ./internal/host` before and after a change meant to make it faster.
 After changing what an agent reads (help, errors, `snap`), run the [evals](evals/README.md).
