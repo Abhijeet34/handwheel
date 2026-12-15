@@ -53,6 +53,13 @@ func TestTheTabInUseIsTheOneShown(t *testing.T) {
 	s.has("visible", "eval", "document.visibilityState")
 }
 
+func TestADownloadIsNotToldAsNoChange(t *testing.T) {
+	s := open(t, "/dl")
+	if out := s.has("report.csv", "click", "link:Get", "--changed"); strings.Contains(out, "nothing else changed") {
+		t.Fatalf("a download read as nothing: %s", out)
+	}
+}
+
 func TestDownloads(t *testing.T) {
 	s := open(t, "/dl")
 	s.has(`report.csv"; `+"`handwheel save 1", "click", "link:Get")

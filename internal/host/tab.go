@@ -77,6 +77,16 @@ type netReq struct {
 
 const keep = 500 // console lines and requests kept per tab
 
+// hasNews reports whether something is waiting to be told with the next result.
+func (t *tab) hasNews() bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.notes) > 0
+}
+
 func (t *tab) call(ctx context.Context, method string, params, out any) error {
 	return t.b.Call(ctx, t.sid, method, params, out)
 }

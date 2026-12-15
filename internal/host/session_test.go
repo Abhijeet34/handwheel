@@ -130,6 +130,7 @@ func TestAWindowNeedsADisplay(t *testing.T) {
 func TestBadCommands(t *testing.T) {
 	s := open(t, "/")
 	s.fails(api.ExitUsage, "no command", "clack")
+	s.fails(api.ExitUsage, "--find is an option of audit, cookies, css, data, html, log, net, snap, text", "find", "words")
 	s.fails(api.ExitUsage, "usage: handwheel click", "click")
 	s.fails(api.ExitUsage, "no option --fast", "click", "#x", "--fast")
 	for _, u := range []string{"file:///etc/hosts", "javascript:alert(1)", "data:text/html,x", "chrome://version", "view-source:http://localhost/", "http://"} {

@@ -27,7 +27,7 @@ func (h *host) serveFrames(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	done := make(chan struct{})
 	go s.cast(done)
-	stream(w, r, nil, ch)
+	stream(w, r, nil, ch, 15*time.Second, []byte(": still here\n\n"))
 	close(done)
 	s.mu.Lock()
 	delete(s.watch, ch)

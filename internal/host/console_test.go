@@ -379,3 +379,24 @@ func TestTheConsoleIsToldWhenAnAskGivesUp(t *testing.T) {
 	}
 	t.Fatal("no state carried the ask", lines.Err())
 }
+
+// A host that hangs keeps its connection open, so only the beat tells the console.
+func TestTheConsoleHearsThatTheHostIsAlive(t *testing.T) {
+	p := enter(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	r, _ := http.NewRequestWithContext(ctx, "GET", p.u+"/ui/events", nil)
+	res, err := p.c.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lines := bufio.NewScanner(res.Body)
+	lines.Buffer(nil, 8<<20)
+	for lines.Scan() {
+		if lines.Text() == "event: beat" {
+			return
+		}
+	}
+	t.Fatalf("no beat: %v", lines.Err())
+}

@@ -389,7 +389,7 @@ func (h *host) serveEvents(w http.ResponseWriter, r *http.Request) {
 	for _, l := range lines {
 		first = append(first, sse("log", l))
 	}
-	stream(w, r, first, ch)
+	stream(w, r, first, ch, 5*time.Second, sse("beat", 1)) // an event, as the page cannot hear a comment
 	h.mu.Lock()
 	if h.subs[ch] {
 		delete(h.subs, ch)
@@ -398,13 +398,13 @@ func (h *host) serveEvents(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 }
 
-func stream(w http.ResponseWriter, r *http.Request, first [][]byte, ch chan []byte) {
+func stream(w http.ResponseWriter, r *http.Request, first [][]byte, ch chan []byte, every time.Duration, alive []byte) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	rc := http.NewResponseController(w)
 	for _, m := range first {
 		w.Write(m) //nolint:errcheck // the flush below reports a client that left
 	}
-	beat := time.NewTicker(15 * time.Second)
+	beat := time.NewTicker(every)
 	defer beat.Stop()
 	for {
 		if rc.Flush() != nil {
@@ -414,7 +414,7 @@ func stream(w http.ResponseWriter, r *http.Request, first [][]byte, ch chan []by
 		case <-r.Context().Done():
 			return
 		case <-beat.C:
-			w.Write([]byte(": still here\n\n")) //nolint:errcheck // same
+			w.Write(alive) //nolint:errcheck // same
 		case m, ok := <-ch:
 			if !ok {
 				return

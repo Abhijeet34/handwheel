@@ -428,6 +428,9 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	t.mu.Lock()
 	lost := t.crashed
 	t.mu.Unlock()
+	if _, open := s.pol.Patterns(); fresh && open {
+		t.note("this session may reach any public host; `--allow host,*.host` on open limits it, for good")
+	}
 	if !lost && !t.answers() {
 		// A looping script holds the page's process, and with it any new page of the
 		// same site. This stops the script; only if that fails is the tab replaced.

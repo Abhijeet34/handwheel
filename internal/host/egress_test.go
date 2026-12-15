@@ -199,6 +199,22 @@ func TestAllowingANameDoesNotAllowItsPrivateAddress(t *testing.T) {
 	}
 }
 
+func TestAnUnlimitedSessionSaysSoOnce(t *testing.T) {
+	const said = "may reach any public host"
+	name := "unlimited"
+	defer hw(name, "end")
+	if r := hw(name, "open", site+"/"); !strings.Contains(r.out, said) {
+		t.Fatalf("not told: %+v", r)
+	}
+	if r := hw(name, "open", site+"/second"); strings.Contains(r.out, said) {
+		t.Fatalf("told again: %+v", r)
+	}
+	if r := hw(name+"-not", "open", site+"/", "--allow", "localhost"); r.code != 0 || strings.Contains(r.out, said) {
+		t.Fatalf("a limited session: %+v", r)
+	}
+	hw(name+"-not", "end")
+}
+
 func TestAFailedOpenLimitsNothing(t *testing.T) {
 	s := open(t, "/")
 	s.fails(api.ExitUsage, "nothing was limited", "open", site, "--allow", "locallhost")

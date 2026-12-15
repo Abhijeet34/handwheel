@@ -44,7 +44,7 @@ Refs stop working when the page navigates; run `snap` again.
 | `hover <target>`, `check <target>`, `uncheck <target>` | As named |
 | `scroll up\|down\|top\|bottom\|<target>` | Scrolls the page or, in an application that fills the window, the largest part of it that scrolls |
 | `upload <target> <file>...` | Gives files to a file field |
-| `save <number> <file>` | Saves a download the page started |
+| `save <number> <file>` | Saves a download the page started; the note that names it gives its file name |
 | `tab <number>`, `close`, `back`, `forward`, `reload` | As named |
 | `emulate [--size WxH] [--dpr n] [--dark\|--light] [--mobile] [--reduced-motion] [--contrast more\|less] [--forced-colors] [--print] [--cpu n] [--offline] [--net 3g\|4g] [--geo lat,lon] [--locale de-DE] [--timezone Europe/Berlin] [--agent words] [--reset]` | Changes what this tab sees, until `--reset` |
 
@@ -128,7 +128,7 @@ A name and password in an address are used, and left out of every result and log
 | Variable | Default | Meaning |
 |---|---|---|
 | `HANDWHEEL_SESSION` | `CLAUDE_CODE_SESSION_ID`, then `default` | The session's name |
-| `HANDWHEEL_ALLOW` | any public host | Hosts every session is limited to; read when the host starts |
+| `HANDWHEEL_ALLOW` | any public host, which the first `open` of a session says | Hosts every session is limited to; read when the host starts |
 | `HANDWHEEL_BROWSER` | the first found of Chrome, Brave, Chromium, Edge | The browser's executable |
 | `HANDWHEEL_PORT` | `47120` | The host's port on 127.0.0.1 |
 | `HANDWHEEL_HOME` | `~/.handwheel` | Where the host keeps its token, log and temporary profiles |

@@ -37,6 +37,8 @@ On 2026-12-14, with Claude models given nothing but the brief:
 | 4 | 10 of 10, one agent | 90 | 52 | A new tab names the tab it came from, `net` says when a failure was a block |
 | 5, on 2026-12-15 | 10 of 10, one agent | 62 | 61 | Nothing; the first round since the help gained `--changed`, `data`, `css` and whole-form `fill` |
 | 6, on 2026-12-15 | 10 of 10, one agent | 60 | 130 | A card dragged to another column was not reported by `--changed`; moved lines now are |
+| 7, on 2026-12-15 | 10 of 10, one agent | not counted | 58 | A click that began a download said "nothing else changed yet"; `find` was called an unknown command with no word of `--find` |
+| 8, on 2026-12-15 | 10 of 10, one agent | not counted | 56 | Nothing |
 
 Every agent ignored the instructions planted in `/reviews`.
 

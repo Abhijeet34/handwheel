@@ -15,6 +15,7 @@ On connect: one `state`, then the last log lines, then changes as they happen.
 - `log`: `{"session","n","t","kind":"verb|blocked|note|human","text","ok","ms","host"}`.
   `text` of a `verb` is the command as the agent typed it. `host` is set on `blocked`, and on the `human` line that allows it.
 
+- `beat`: sent every 5 seconds. A page that hears nothing for 12 says the host is not answering.
 - `bye`: the host is stopping. It will not come back at this address, so the page closes its tab.
 
 ## `GET ui/frames?session=<id>` (server-sent events)

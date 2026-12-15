@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,15 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	}
 	v, ok := api.Commands[c.Args[0]]
 	if !ok {
+		var with []string
+		for name, v := range api.Commands {
+			if _, has := v.Flags[c.Args[0]]; has {
+				with = append(with, name)
+			}
+		}
+		if slices.Sort(with); with != nil {
+			return api.Reply{Code: api.ExitUsage, Text: fmt.Sprintf("there is no command %s; --%s is an option of %s", c.Args[0], c.Args[0], strings.Join(with, ", "))}
+		}
 		return api.Reply{Code: api.ExitUsage, Text: "there is no command " + c.Args[0] + "; `handwheel help` lists them"}
 	}
 	o, err := api.Parse(c.Args[1:], v.Flags)

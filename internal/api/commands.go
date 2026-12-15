@@ -45,7 +45,7 @@ var More = map[string]string{
 	"fill":    "It replaces what a field holds, picks an option of a select by label or value,\nand sets a date as yyyy-mm-dd or a time as hh:mm.\nGive a target and a text for each field to fill a whole form at once.",
 	"scroll":  "down and up move by most of a window. In an application that fills the window it is the largest part that scrolls which moves.",
 	"upload":  "The target is the file field; the files are read with your own rights.",
-	"save":    "Click what starts the download first. Downloads are numbered from 1 in each session, in the order\nthey began. The folder must exist.",
+	"save":    "Click what starts the download first. Downloads are numbered from 1 in each session, in the order\nthey began, and the note that names one gives its file name. The folder must exist.",
 	"open":    "--allow limits the session for good: a later open can narrow the list, and only a person widens it. --local names ports of this machine its pages may call.\n--deny keeps hosts out; the word ads stands for well-known hosts of adverts, trackers and coin miners.\n--signed-in uses a sign-in a person chose to keep for that site.\nSome sites send an empty page or a robot check to a browser with no window: try --headed.",
 	"ask":     "It opens the console, unless one is open, and waits until the person hands the page back.\nWhat the pages logged and loaded while they drove is left out of log and net; reload to see it afresh.\nWith no words it waits for a person who is already driving.",
 	"snap":    "-i keeps only what can be acted on. --find keeps the lines holding the words.\n--changed prints only the lines that came (+), went (-) or moved (~) since the last whole snap of this page.",

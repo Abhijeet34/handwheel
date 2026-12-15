@@ -125,7 +125,10 @@ func (s *session) changing(ctx context.Context, r *api.Reply, do func() error) e
 		}
 		last = r.Page
 		if time.Since(began) > 600*time.Millisecond || ctx.Err() != nil {
-			if !more {
+			s.mu.Lock()
+			t := s.active
+			s.mu.Unlock()
+			if !more && !t.hasNews() { // a download or a dialog is what it did, and its note says so
 				r.Text = strings.TrimSpace(r.Text + " nothing else changed yet")
 			}
 			return nil
