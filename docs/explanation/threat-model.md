@@ -45,6 +45,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | An agent's made-up answer (`mock`) outlives its tab | It can answer only what a page fetches, never a document or a script, and it counts as a script the agent ran |
 | A page swaps the host you are about to allow | Allow carries the reason you were shown, and is refused if it has changed |
 | A comment of yours lends a page your voice | Your words and the page's own name for the part are quoted apart, the tag is kept to the letters a tag has, and the part is named by its ref |
+| A script keeps a password | A password typed or filled is written as `{{password}}`, and an address's sign-in is left out |
 | The agent stops the host under you | `stop` is refused while a person drives |
 | A page or agent fills memory or disk | Uploads are read one at a time, a session holds at most 1 GB of files, and notes, logs and blocked hosts are capped |
 

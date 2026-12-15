@@ -24,6 +24,7 @@ Refs stop working when the page navigates; run `snap` again.
 | `open <url> [--new] [--signed-in] [--headed\|--headless] [--allow host,*.host] [--deny host,*.host] [--local port,port]` | Opens a page. `--new` uses another tab, `--signed-in` a sign-in a person kept for the site, `--allow` limits the session, `--deny` keeps hosts out of it (`ads` stands for well-known hosts of adverts, trackers and coin miners), `--local` names ports of this machine its pages may call |
 | `snap [target] [-i] [--changed] [--urls] [--find words]` | Prints the page as text with refs. `-i` keeps only what can be acted on; `--changed` prints what came, went and moved since the last whole `snap`; `--urls` adds link addresses; `--find` keeps the lines holding the words |
 | `text [target] [--find words]` | Prints the plain text, with the text of every visible frame |
+| `html [target] [--find words]` | Prints the HTML of a part of the page, or of all of it, between the page marks |
 | `data [table] [--find words]` | Lists the tables, and what the page publishes for programs: JSON-LD, its description, its feeds. With a table, prints its rows as CSV |
 | `shot <file> [--full] [--target t] [--refs] [--against earlier.png]` | Writes a `.png`, `.jpg`, `.webp` or `.pdf`. `--refs` draws each ref on the picture; `--against` counts the pixels that differ from an earlier `.png`, and says where |
 | `eval <javascript>` | Runs JavaScript and prints the result |
@@ -61,7 +62,8 @@ Every action from `click` to `upload`, except `scroll`, takes `--changed`: it pr
 
 ## Wait
 
-`wait <target> [--gone]`, `wait --text <words>`, `wait --url <part>` and `wait --idle` each end as soon as they are true.
+`wait <target> [--gone]`, `wait <target> --value <text>`, `wait <target> --count <n>`, `wait --text <words>`, `wait --url <part>` and `wait --idle` each end as soon as they are true.
+`--value` is what a field holds or an element shows; `--count` is how many elements the target names.
 `--text` looks where `text` does, in every visible frame.
 
 ## Work with a person
@@ -83,9 +85,15 @@ A person driving can keep the sign-in of the site on screen.
 For 30 days `open <url> --signed-in` then starts any session signed in to that site or its subdomains.
 A site that replaces its cookies at each visit may still ask again.
 
-## Run several at once
+## Run several at once, and again
 
-`run [file]` reads one command a line, from the file or standard input, and stops at the first that fails.
+`run [file] [name=value]...` reads one command a line, from the file or standard input, puts each value in for its `{{name}}`, and stops at the first command that fails.
+
+`script [file]` writes the commands of the session that worked and changed something, as a file for `run`; `script --clear` starts it again.
+Reads are left out, and each `wait` stays in as a check: a replay stops at the first that fails, and nothing is changed to make it pass.
+A ref becomes `role:name` when that names the same element alone, or else a selector that does; one that cannot is marked in a comment.
+A password is written `{{password}}` and given with `password=<value>`; it is never in the file.
+A person's turn is marked, not repeated.
 
 ## Sessions and the host
 

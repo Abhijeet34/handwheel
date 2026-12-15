@@ -10,14 +10,14 @@ import (
 const help = `handwheel drives a real browser for an agent, and lets a person take the wheel.
 
   See       open <url>   snap [target] [-i]   text [target]   shot <file>   eval <js>
-            data [table]   css <t> [property]   log   net   tabs
+            data [table]   html [target]   css <t> [property]   log   net   tabs
   Act       click <t>   fill <t> <text or option>   type <text>   press <key>   hover <t>
             drag <t> <t>   check <t>   uncheck <t>   scroll <where>   upload <t> <file>...
             back   forward   reload   tab <n>   close   save <download n> <file>   emulate ...
-  Wait      wait <t> [--gone] | --text <words> | --url <part> | --idle
+  Wait      wait <t> [--gone | --value <text> | --count n] | --text <words> | --url <part> | --idle
   Person    ask "<what they should do>"   console   forget <site> (a kept sign-in)
   Build     perf   audit   cookies   mock <part of address> [--status n] [--body text]
-  Session   end   status   run [file]      (run: one command a line, stops at a failure)
+  Session   end   status   script [file]   run [file] [name=value]   (script: this session as a file run repeats)
   Host      host   stop   install   uninstall   version
 
 A target is a ref from snap (e12), role:name (button:Sign in), text:words (text:Fix
@@ -38,7 +38,7 @@ Exit      0 done   1 page error, or the page asked and was told no   2 bad comma
 
 // Hosts explains the commands that concern the host or the session, not a page.
 var Hosts = map[string]string{
-	"run":       "run [file]\nReads one command a line, without the word handwheel, from the file or standard input.\nIt skips empty lines and # comments, and stops at the first command that fails.",
+	"run":       "run [file] [name=value]...\nReads one command a line, without the word handwheel, from the file or standard input.\nIt skips empty lines and # comments, puts each value in for its {{name}}, and stops at the first command that fails.",
 	"end":       "end\nCloses the session with its tabs, its downloads and the sign-ins nobody kept.",
 	"status":    "status\nSays who is driving your session and where it is. Other sessions are only counted.",
 	"console":   "console\nOpens the console in the person's browser. To ask them for something, use ask.",

@@ -30,6 +30,9 @@ func (s *session) take() {
 	}
 	clean := make(chan struct{})
 	s.human, s.back, s.clean = true, make(chan struct{}), clean
+	if len(s.script) > 0 && len(s.script) < maxSteps {
+		s.script = append(s.script, "# a person drove here; `ask` would wait for them")
+	}
 	for _, t := range s.tabs {
 		t.mu.Lock()
 		t.had = [2]int{t.dropped + len(t.console), t.netGone + len(t.net)}

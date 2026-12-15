@@ -39,6 +39,8 @@ func init() { // not a literal, because a command may look up its own usage line
 		"mock":    doMock,
 		"cookies": doCookies,
 		"css":     doCSS,
+		"script":  doScript,
+		"html":    doHTML,
 		"data":    doData,
 		"perf":    doPerf,
 		"audit":   doAudit,
@@ -134,6 +136,7 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	}
 	s.mu.Unlock()
 	s.changed()
+	done := s.step(ctx, c.Args, o)
 	if o.Has("changed") && c.Args[0] != "snap" {
 		err = s.changing(ctx, &r, func() error { return runs[c.Args[0]](ctx, s, o, c, &r) })
 	} else {
@@ -233,6 +236,9 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 			narrow = "--find <words> narrows it"
 		}
 		r.Notes = append(r.Notes, fmt.Sprintf("cut at %d bytes; %s, or raise --max", maxOut, narrow))
+	}
+	if !taken {
+		done(&r)
 	}
 	r.MS = time.Since(start).Milliseconds()
 	if c.Args[0] != "ask" {

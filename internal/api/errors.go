@@ -8,6 +8,7 @@ const NeedsInstall = "the host is not running, and this sandbox may not start a 
 // Fail is an outcome the agent must act on, with its exit code.
 type Fail struct {
 	Many bool // a target matched more than one element
+	N    int  // how many, then
 	Code int
 	Msg  string
 }

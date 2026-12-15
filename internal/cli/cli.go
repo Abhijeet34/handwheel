@@ -143,6 +143,12 @@ func (c *client) one(args []string) int {
 			}
 			req.Files = append(req.Files, api.Upload{Name: filepath.Base(p), Data: b})
 		}
+	case args[0] == "script" && len(args) > 1 && !strings.HasPrefix(args[1], "-"):
+		dest = args[1]
+		req.Args = []string{"script"}
+		if st, err := os.Stat(filepath.Dir(dest)); err != nil || !st.IsDir() {
+			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: "there is no folder " + filepath.Dir(dest)})
+		}
 	case args[0] == "shot" || args[0] == "save":
 		if v, ok := api.Commands[args[0]]; ok {
 			if o, err := api.Parse(args[1:], v.Flags); err == nil && len(o.Pos) == v.Max {
@@ -186,11 +192,16 @@ func (c *client) one(args []string) int {
 		}
 		differs = "; " + differs
 	}
+	if r.Code == 0 && dest != "" && args[0] == "script" {
+		r.File, r.Text, r.Page = []byte(r.Page+"\n"), dest+" "+r.Text, ""
+	}
 	if r.Code == 0 && dest != "" {
 		if err := writeFile(dest, r.File); err != nil {
 			return c.print(args, &api.Reply{Code: api.ExitUsage, Text: err.Error()})
 		}
-		r.Text = fmt.Sprintf("%s %d bytes%s", dest, len(r.File), differs)
+		if args[0] != "script" {
+			r.Text = fmt.Sprintf("%s %d bytes%s", dest, len(r.File), differs)
+		}
 	}
 	r.File = nil
 	return c.print(args, &r)

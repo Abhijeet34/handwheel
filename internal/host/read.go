@@ -16,7 +16,7 @@ import (
 	"github.com/Abhijeet34/handwheel/internal/cdp"
 )
 
-var reads = words("data snap text eval shot log net tabs cookies css perf audit")
+var reads = words("script html data snap text eval shot log net tabs cookies css perf audit")
 
 // one resolves a target without needing it clickable, waiting for it to exist.
 func (t *tab) one(ctx context.Context, target string) (node, error) {
@@ -323,6 +323,32 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 			}
 			return strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(o.Flag["text"]), " ")) != o.Has("gone"), nil
 		}
+	case len(o.Pos) == 1 && o.Has("count"):
+		want, err := strconv.Atoi(o.Flag["count"])
+		if err != nil || want < 0 {
+			return api.Failf(api.ExitUsage, "--count takes a number; got %s", o.Flag["count"])
+		}
+		what = fmt.Sprintf("%d of %s", want, o.Pos[0])
+		ok = func() (bool, error) {
+			n, err := t.count(ctx, o.Pos[0])
+			return n == want, err
+		}
+	case len(o.Pos) == 1 && o.Has("value"):
+		what = fmt.Sprintf("%s to hold %q", o.Pos[0], o.Flag["value"])
+		ok = func() (bool, error) {
+			n, err := t.locate(ctx, o.Pos[0])
+			if errors.Is(err, errNone) || errors.Is(err, errGone) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			var v string
+			if err := t.on(ctx, n, "function () { return 'value' in this && this.localName !== 'button' ? String(this.value) : this.innerText }", &v); err != nil {
+				return false, nil //nolint:nilerr // gone in between: asked again
+			}
+			return strings.Contains(strings.Join(strings.Fields(v), " "), strings.Join(strings.Fields(o.Flag["value"]), " ")), nil
+		}
 	case len(o.Pos) == 1:
 		what = o.Pos[0]
 		ok = func() (bool, error) {
@@ -375,6 +401,21 @@ func doWait(ctx context.Context, s *session, o api.Options, _ *api.Call, _ *api.
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+func doHTML(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {
+	t, err := s.page()
+	if err != nil {
+		return err
+	}
+	if len(o.Pos) == 0 {
+		return t.apart(ctx, "document.documentElement.outerHTML", &r.Page)
+	}
+	n, err := t.one(ctx, o.Pos[0])
+	if err != nil {
+		return err
+	}
+	return t.on(ctx, n, "function () { return this.nodeType === 1 ? this.outerHTML : this.textContent }", &r.Page)
 }
 
 func doEval(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.Reply) error {

@@ -43,6 +43,7 @@ type session struct {
 	nLog               int
 	files              []*download
 	comments           []string        // what the person said about the page, for the next result
+	script             []string        // the commands that worked, to repeat with run
 	refused            map[string]bool // downloads not taken, by their id
 	dir                string
 	seen               map[string]string // blocked hosts already logged, and why

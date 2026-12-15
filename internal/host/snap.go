@@ -518,8 +518,30 @@ func (t *tab) locate(ctx context.Context, target string) (node, error) {
 	return t.pick(ctx, string(q), 0)
 }
 
+// count is how many elements a target names, as locate would find them.
+func (t *tab) count(ctx context.Context, target string) (int, error) {
+	if refForm.MatchString(target) {
+		_, err := t.locate(ctx, target)
+		if err != nil {
+			return 0, err
+		}
+		return 1, nil
+	}
+	_, err := t.locate(ctx, target)
+	var f *api.Fail
+	switch {
+	case err == nil:
+		return 1, nil
+	case errors.Is(err, errNone):
+		return 0, nil
+	case errors.As(err, &f) && f.Many:
+		return f.N, nil
+	}
+	return 0, err
+}
+
 func ambiguous(target string, n int, refs []string) error {
-	return &api.Fail{Many: true, Code: api.ExitUsage, Msg: fmt.Sprintf("%s matches %d elements: %s", target, n, strings.Join(refs, ", "))}
+	return &api.Fail{Many: true, N: n, Code: api.ExitUsage, Msg: fmt.Sprintf("%s matches %d elements: %s", target, n, strings.Join(refs, ", "))}
 }
 
 // pick is the i-th element a quoted selector matches.
