@@ -36,7 +36,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | A website calls the host | Every request needs a secret token or cookie, a known `Host`, and for the console a header a form cannot send |
 | Another program takes the host's port and waits for an agent's commands | The client sends nothing until the host has proved, by answering a challenge, that it holds the same token |
 | The agent opens the console as if it were you | The host opens it itself, with a key that works once and is never printed; a key that arrives twice signs every console out |
-| The agent sees what you type or where you are | While you drive its commands are refused, a command caught halfway returns nothing from the page, and addresses, titles, notes and the time of each key are kept from it. What the pages logged and loaded meanwhile is not handed over afterwards |
+| The agent sees what you type or where you are | While you drive its commands are refused, a command caught halfway returns nothing from the page, even one that finished, the pages' events from your turn are all handled and dropped before the agent's next command, your downloads are not kept, and addresses, titles, notes and the time of each key are kept from it. What the pages logged and loaded meanwhile is not handed over afterwards |
 | The agent leaves a script behind to listen | If it ran any in the session, taking the wheel closes every tab, removes background workers, and opens the pages again in new tabs before your first key reaches one |
 | A frame claims the keyboard | Where the focus is gets asked outside the page's own scripts |
 | A page asks you something while you drive | Its question is shown to you and waits for your answer; the agent cannot answer it |
@@ -44,7 +44,7 @@ The code it describes is `internal/egress` and `internal/host`.
 | An agent keeps a sign-in without you | Only the console can keep one, and only while you drive |
 | An agent's made-up answer (`mock`) outlives its tab | It can answer only what a page fetches, never a document or a script, and it counts as a script the agent ran |
 | A page swaps the host you are about to allow | Allow carries the reason you were shown, and is refused if it has changed |
-| A comment of yours lends a page your voice | Your words and the page's own name for the part are quoted apart, and the part is named by its ref |
+| A comment of yours lends a page your voice | Your words and the page's own name for the part are quoted apart, the tag is kept to the letters a tag has, and the part is named by its ref |
 | The agent stops the host under you | `stop` is refused while a person drives |
 | A page or agent fills memory or disk | Uploads are read one at a time, a session holds at most 1 GB of files, and notes, logs and blocked hosts are capped |
 

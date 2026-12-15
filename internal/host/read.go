@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,7 +59,7 @@ func doSnap(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 			}
 			return nil
 		}
-	} else if o.Has("changed") {
+	} else if err == nil && o.Has("changed") {
 		return api.Failf(api.ExitUsage, "--changed compares whole snapshots, so it takes no target, -i or --urls")
 	}
 	if err == nil && r.Page == "" {
@@ -133,27 +134,68 @@ func (s *session) changing(ctx context.Context, r *api.Reply, do func() error) e
 func unfocused(lines []string) []string {
 	out := make([]string, len(lines))
 	for i, l := range lines {
-		out[i] = strings.TrimSuffix(l, " focused")
+		out[i] = strings.Replace(l, " focused", "", 1)
 	}
 	return out
 }
 
-// changes lists the lines only one of two snapshots has, in page order.
+// changes lists the lines only one of two snapshots has (- and +), and those both have
+// that moved (~): what stayed in order is the longest run of shared lines that did.
 func changes(was, now []string) string {
+	key := func(l string) string { return strings.TrimSpace(l) }
 	left := func(a, b []string, sign string) (out []string) {
 		n := map[string]int{}
 		for _, l := range b {
-			n[strings.TrimSpace(l)]++
+			n[key(l)]++
 		}
 		for _, l := range a {
-			k := strings.TrimSpace(l)
+			k := key(l)
 			if n[k]--; n[k] < 0 {
 				out = append(out, sign+" "+l)
 			}
 		}
 		return out
 	}
-	return strings.Join(append(left(was, now, "-"), left(now, was, "+")...), "\n")
+	// Where each shared line of now stood before: the k-th "x" of now is the k-th "x" of was.
+	at, seen := map[string][]int{}, map[string]int{}
+	for i, l := range was {
+		at[key(l)] = append(at[key(l)], i)
+	}
+	var pos, line []int
+	for i, l := range now {
+		k := key(l)
+		if seen[k] < len(at[k]) {
+			pos, line = append(pos, at[k][seen[k]]), append(line, i)
+		}
+		seen[k]++
+	}
+	// The longest increasing run of those places, by patience sorting.
+	tops, back := []int{}, make([]int, len(pos))
+	for i, p := range pos {
+		j, _ := slices.BinarySearchFunc(tops, p, func(t, p int) int { return pos[t] - p })
+		back[i] = -1
+		if j > 0 {
+			back[i] = tops[j-1]
+		}
+		if j == len(tops) {
+			tops = append(tops, i)
+		} else {
+			tops[j] = i
+		}
+	}
+	stayed := make([]bool, len(pos))
+	if len(tops) > 0 {
+		for k := tops[len(tops)-1]; k >= 0; k = back[k] {
+			stayed[k] = true
+		}
+	}
+	var moved []string
+	for i, ok := range stayed {
+		if !ok {
+			moved = append(moved, "~ "+now[line[i]])
+		}
+	}
+	return strings.Join(append(append(left(was, now, "-"), left(now, was, "+")...), moved...), "\n")
 }
 
 // deepText is what an element shows, with what its components draw in shadow trees of

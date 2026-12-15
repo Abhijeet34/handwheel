@@ -148,10 +148,10 @@ func (s *session) do(parent context.Context, c *api.Call) (r api.Reply) {
 	s.busy, s.stop, s.last = false, nil, time.Now()
 	t := s.active
 	s.mu.Unlock()
+	if taken { // even done: what it read may be what the person was shown
+		err = errTaken
+	}
 	if err != nil {
-		if taken {
-			err = errTaken
-		}
 		x := s.asFail(err, t)
 		r.Code, r.Text = x.Code, x.Msg
 		if js := (*jsError)(nil); errors.As(err, &js) {

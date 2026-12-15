@@ -22,6 +22,8 @@ type Conn struct {
 	id      int64
 	pending map[int64]chan message
 	onEvent func(session, method string, params json.RawMessage)
+	events  *queue[message]
+	behind  atomic.Int64 // bytes of events not yet handled
 	Done    chan struct{}
 }
 
@@ -32,6 +34,7 @@ type message struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *Error          `json:"error,omitempty"`
+	flush   chan struct{}   // not from the browser: a mark that the events before it are handled
 }
 
 // Error is the browser refusing a command.
@@ -48,19 +51,23 @@ var ErrGone = errors.New("the browser exited")
 // New speaks over a pipe. onEvent is called for one event at a time, in order.
 func New(r io.Reader, w io.Writer, onEvent func(string, string, json.RawMessage)) *Conn {
 	c := &Conn{w: w, pending: map[int64]chan message{}, onEvent: onEvent, Done: make(chan struct{})}
+	// Events run in order on their own goroutine: a handler that sends a command
+	// would otherwise wait for a reply only the reading loop can deliver.
+	c.events = newQueue(func(m message) {
+		if m.flush != nil {
+			close(m.flush)
+			return
+		}
+		c.onEvent(m.Session, m.Method, m.Params)
+		c.behind.Add(-int64(len(m.Params)))
+	})
 	go c.read(r)
 	return c
 }
 
 func (c *Conn) read(r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
-	// Events run in order on their own goroutine: a handler that sends a command
-	// would otherwise wait for a reply only this loop can deliver.
-	var behind atomic.Int64 // bytes of events not yet handled
-	events := newQueue(func(m message) {
-		c.onEvent(m.Session, m.Method, m.Params)
-		behind.Add(-int64(len(m.Params)))
-	})
+	events := c.events
 	for {
 		raw, err := br.ReadBytes(0)
 		if err != nil {
@@ -72,10 +79,10 @@ func (c *Conn) read(r io.Reader) {
 		}
 		if m.Method != "" {
 			// A page can write to its console faster than anyone can read it.
-			if m.Method == "Runtime.consoleAPICalled" && behind.Load() > 64<<20 {
+			if m.Method == "Runtime.consoleAPICalled" && c.behind.Load() > 64<<20 {
 				continue
 			}
-			behind.Add(int64(len(m.Params)))
+			c.behind.Add(int64(len(m.Params)))
 			events.put(m)
 			continue
 		}
@@ -92,6 +99,24 @@ func (c *Conn) read(r io.Reader) {
 }
 
 // Call sends one command and decodes its result into out, which may be nil.
+// Flush returns once every event the browser sent before now has been handled. A
+// reply comes after the events sent before it, so one round trip carries them in.
+func (c *Conn) Flush(ctx context.Context) error {
+	if err := c.Call(ctx, "", "Browser.getVersion", nil, nil); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	c.events.put(message{flush: done})
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.Done:
+		return ErrGone
+	}
+}
+
 func (c *Conn) Call(ctx context.Context, session, method string, params, out any) error {
 	if err := ctx.Err(); err != nil {
 		return err // a command already stopped, perhaps by a person, must not act once more

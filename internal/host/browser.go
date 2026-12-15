@@ -207,6 +207,19 @@ func (b *browser) event(sid, method string, params json.RawMessage) {
 		for _, s := range all {
 			s.download(method, params)
 		}
+		if method == "Browser.downloadWillBegin" {
+			var p struct{ FrameID, GUID string }
+			json.Unmarshal(params, &p) //nolint:errcheck // an empty frame is owned by nobody
+			owned := false
+			for _, s := range all {
+				s.mu.Lock()
+				owned = owned || s.owns(p.FrameID)
+				s.mu.Unlock()
+			}
+			if !owned { // counted nowhere, it would fill the disk unseen
+				go b.Call(context.Background(), "", "Browser.cancelDownload", map[string]any{"guid": p.GUID}, nil) //nolint:errcheck // it may have just ended
+			}
+		}
 		return
 	}
 	b.mu.Lock()

@@ -368,6 +368,15 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 			ports = append(ports, p)
 		}
 	}
+	var deny []string
+	if v, ok := o.Flag["deny"]; ok {
+		if deny, err = egress.DenyList(strings.Split(v, ",")); err != nil {
+			return err
+		}
+		if u, _ := url.Parse(to); slices.ContainsFunc(deny, func(d string) bool { return egress.MatchHost(d, egress.CleanHost(u.Hostname())) }) {
+			return api.Failf(api.ExitUsage, "--deny %s keeps out %s, the page to open", v, u.Hostname())
+		}
+	}
 	if a, ok := o.Flag["allow"]; ok {
 		u, _ := url.Parse(to) // address() has parsed it once
 		if to != "about:blank" && !slices.ContainsFunc(strings.Split(a, ","), func(p string) bool {
@@ -395,8 +404,8 @@ func doOpen(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	for _, p := range ports {
 		s.pol.UseLocal(p)
 	}
-	if v, ok := o.Flag["deny"]; ok {
-		if err := s.pol.Deny(strings.Split(v, ",")); err != nil {
+	if deny != nil {
+		if err := s.pol.Deny(deny); err != nil {
 			return err
 		}
 		s.mu.Lock()

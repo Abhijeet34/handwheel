@@ -244,8 +244,8 @@ const adverts = `*.doubleclick.net *.googlesyndication.com *.googleadservices.co
 	*.rubiconproject.com *.openx.net *.casalemedia.com *.scorecardresearch.com *.quantserve.com *.moatads.com *.hotjar.com
 	*.coinhive.com *.coin-hive.com *.crypto-loot.com *.cryptoloot.pro *.coinimp.com *.webminepool.com *.jsecoin.com *.minero.cc`
 
-// Deny keeps hosts out. It only ever takes away, so the agent may add to it.
-func (p *Policy) Deny(hosts []string) error {
+// DenyList reads what --deny was given: hosts, or the word ads.
+func DenyList(hosts []string) ([]string, error) {
 	var named []string
 	for _, h := range hosts {
 		if strings.TrimSpace(h) == "ads" {
@@ -254,20 +254,20 @@ func (p *Policy) Deny(hosts []string) error {
 			named = append(named, h)
 		}
 	}
-	list, err := patterns("--deny", named)
-	if err != nil {
-		return err
-	}
+	return patterns("--deny", named)
+}
+
+// Deny keeps hosts out. It only ever takes away, so the agent may add to it.
+func (p *Policy) Deny(list []string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.deny)+len(list) > 1000 {
-		return api.Failf(api.ExitUsage, "this session keeps out %d hosts already; the most is 1000", len(p.deny))
+	add := slices.DeleteFunc(slices.Clone(list), func(h string) bool { return slices.Contains(p.deny, h) }) // an agent may say the same with every open
+	slices.Sort(add)
+	add = slices.Compact(add)
+	if len(p.deny)+len(add) > 1000 {
+		return api.Failf(api.ExitUsage, "this session would keep out %d hosts; the most is 1000", len(p.deny)+len(add))
 	}
-	for _, h := range list { // an agent may say the same with every open
-		if !slices.Contains(p.deny, h) {
-			p.deny = append(p.deny, h)
-		}
-	}
+	p.deny = append(p.deny, add...)
 	return nil
 }
 
@@ -278,7 +278,7 @@ func patterns(option string, hosts []string) ([]string, error) {
 		if h == "" {
 			continue
 		}
-		if strings.ContainsAny(h, "/ ") || strings.Contains(strings.TrimPrefix(h, "*."), "*") {
+		if strings.ContainsAny(h, "/ :") && !strings.Contains(h, "::") && net.ParseIP(h) == nil || strings.Contains(strings.TrimPrefix(h, "*."), "*") {
 			return nil, api.Failf(api.ExitUsage, "%s takes hosts such as example.com or *.example.com; got %s", option, h)
 		}
 		list = append(list, h)

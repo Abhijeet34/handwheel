@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -34,17 +35,19 @@ func (s *session) download(method string, raw json.RawMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if method == "Browser.downloadWillBegin" {
-		mine := false
+		if !s.owns(p.FrameID) {
+			return
+		}
+		at := netURL(p.URL)
 		for _, t := range s.tabs {
 			t.mu.Lock()
-			_, child := t.frames[p.FrameID]
-			mine = mine || t.frame == p.FrameID || child || t.subs[p.FrameID]
 			for _, q := range t.net {
-				q.saved = q.saved || q.url == netURL(p.URL) // the page gave it up to the download, which is no failure
+				q.saved = q.saved || q.url == at // the page gave it up to the download, which is no failure
 			}
 			t.mu.Unlock()
 		}
-		if !mine || len(s.files) >= maxFiles { // one no page of this session owns up to would be counted nowhere
+		// What the person downloads is theirs, as what they type is.
+		if s.human || len(s.files) >= maxFiles {
 			if b, id := s.b, s.ctxID; b != nil {
 				go b.Call(context.Background(), "", "Browser.cancelDownload", map[string]any{"guid": p.GUID, "browserContextId": id}, nil) //nolint:errcheck // it may have just ended
 			}
@@ -58,7 +61,13 @@ func (s *session) download(method string, raw json.RawMessage) {
 		if p.State == "completed" { // it was quicker than the refusal
 			os.Remove(filepath.Join(s.dir, p.GUID)) //nolint:errcheck // the folder goes with the session
 		}
+		if p.State != "inProgress" {
+			delete(s.refused, p.GUID)
+		}
 		return
+	}
+	if !slices.ContainsFunc(s.files, func(d *download) bool { return d.guid == p.GUID }) {
+		return // another session's
 	}
 	var all int64
 	for _, d := range s.files {
@@ -89,6 +98,27 @@ func (s *session) download(method string, raw json.RawMessage) {
 	}
 }
 
+// owns says whether a frame is one of this session's pages, under s.mu.
+func (s *session) owns(frame string) bool {
+	for _, t := range s.tabs {
+		t.mu.Lock()
+		_, child := t.frames[frame]
+		mine := t.frame == frame || child || t.subs[frame]
+		t.mu.Unlock()
+		if mine {
+			return true
+		}
+	}
+	return false
+}
+
+// next says whether n would be the session's next download.
+func (s *session) next(n int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return n == len(s.files)+1
+}
+
 func (s *session) coming(n int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,18 +129,19 @@ func (s *session) coming(n int) bool {
 // permissions: this host may write where a sandboxed agent may not.
 func (s *session) saved(n int) ([]byte, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if n < 1 || n > len(s.files) {
+		s.mu.Unlock()
 		return nil, api.Failf(api.ExitUsage, "there is no download %d; this session has %d", n, len(s.files))
 	}
-	d := s.files[n-1]
+	d := *s.files[n-1]
+	s.mu.Unlock()
 	if d.state != "completed" {
 		return nil, api.Failf(api.ExitTimeout, "download %d is %s", n, d.state)
 	}
 	if d.size > 200<<20 {
 		return nil, api.Failf(api.ExitUsage, "download %d is %d MB; the limit is 200", n, d.size>>20)
 	}
-	return os.ReadFile(filepath.Join(s.dir, d.guid))
+	return os.ReadFile(filepath.Join(s.dir, d.guid)) // not under the lock: the browser's events wait for it
 }
 
 // arrived waits a little for a download the action began, so its result says so.
@@ -199,6 +230,15 @@ func doSave(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.
 	n, err := strconv.Atoi(o.Pos[0])
 	if err != nil {
 		return api.Failf(api.ExitUsage, "save takes a download's number, from 1; click what starts the download first, then `handwheel save 1 <file>`")
+	}
+	// The next one may be on its way still: a link with a download attribute starts it
+	// with nothing on the page to say so, and the browser announces it a moment later.
+	for next := time.Now().Add(5 * time.Second); s.next(n) && time.Now().Before(next); {
+		select {
+		case <-ctx.Done():
+			return api.Failf(api.ExitTimeout, "no download %d began", n)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	for s.coming(n) {
 		select {

@@ -22,11 +22,14 @@ import (
 
 var httpClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
+// The host answers this at once, whatever it is doing; silence is something else.
+var helloClient = &http.Client{Transport: httpClient.Transport, Timeout: 3 * time.Second}
+
 // knows says whether what holds the port is this user's host. Nothing of the command is
 // sent to it before: a program that took the port would get files and passwords.
 func knows(token string) (bool, error) {
 	challenge := api.Secret()
-	res, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d/v1/hello?challenge=%s", api.Port(), challenge))
+	res, err := helloClient.Get(fmt.Sprintf("http://127.0.0.1:%d/v1/hello?challenge=%s", api.Port(), challenge))
 	if err != nil {
 		return false, err
 	}

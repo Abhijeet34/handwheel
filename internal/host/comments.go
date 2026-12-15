@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Abhijeet34/handwheel/internal/api"
 )
@@ -13,6 +15,8 @@ import (
 // wheel: they point at it, and the agent reads their words with its next result.
 
 const maxComments = 50
+
+var tagChars = regexp.MustCompile(`[^a-z0-9-]`)
 
 // pointed is the part of the page at a point of its picture: a ref the agent can use, and
 // what to call it.
@@ -35,7 +39,7 @@ func (t *tab) pointed(ctx context.Context, x, y float64) (ref, name string, err 
 	if err := t.on(ctx, n, `function () { return { tag: this.localName, said: (this.ariaLabel || this.alt || this.placeholder || (this.type === 'password' ? '' : this.innerText) || '').trim().replace(/\s+/g, ' ') } }`, &what); err != nil {
 		return "", "", err
 	}
-	name = "<" + api.Clip(what.Tag, 40) + ">"
+	name = "<" + api.Clip(tagChars.ReplaceAllString(what.Tag, ""), 40) + ">" // the page could make it say anything
 	if what.Said != "" {
 		name += fmt.Sprintf(" %q", api.Clip(what.Said, 60))
 	}
@@ -48,7 +52,7 @@ func (s *session) comment(ref, name, text string) error {
 	if text == "" {
 		return errors.New("write what the agent should know")
 	}
-	if len(text) > 2000 {
+	if utf8.RuneCountInString(text) > 2000 {
 		return errors.New("that is too long; keep it under 2000 characters")
 	}
 	about := "the page"

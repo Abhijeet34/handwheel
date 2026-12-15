@@ -254,7 +254,14 @@ func (d *dialog) answer(yes bool, text string) {
 	d.t.b.Call(ctx, d.sid, "Page.handleJavaScriptDialog", map[string]any{"accept": yes, "promptText": text}, nil) //nolint:errcheck // the page may have closed it first
 }
 
-func (s *session) handback() {
+func (s *session) handback(ctx context.Context) {
+	s.mu.Lock()
+	b := s.b
+	s.mu.Unlock()
+	if b != nil {
+		// What the pages did while the person drove may still be on its way in.
+		b.Flush(ctx) //nolint:errcheck // a browser that is gone has nothing more to say
+	}
 	s.mu.Lock()
 	if !s.human || s.ended {
 		s.mu.Unlock()

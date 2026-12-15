@@ -34,6 +34,7 @@ type cssRules []struct {
 type claim struct {
 	value, by string
 	important bool
+	ua        bool // the browser's own default
 }
 
 // handed down to an element from the ones around it, when nothing of its own says otherwise.
@@ -41,7 +42,7 @@ var inherited = words("color cursor direction font font-family font-size font-st
 
 // claims adds what a style declares, in the order the browser gives: the later one wins,
 // unless an earlier one is important and it is not.
-func claims(all map[string][]claim, order *[]string, st cssStyle, by, only string, keep func(string) bool) {
+func claims(all map[string][]claim, order *[]string, st cssStyle, by, only string, keep func(string) bool, ua bool) {
 	for _, p := range st.CSSProperties {
 		if p.Disabled || p.ParsedOk != nil && !*p.ParsedOk || !keep(p.Name) {
 			continue
@@ -52,7 +53,7 @@ func claims(all map[string][]claim, order *[]string, st cssStyle, by, only strin
 		if all[p.Name] == nil {
 			*order = append(*order, p.Name)
 		}
-		c := claim{strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(p.Value), "!important")), by, p.Important}
+		c := claim{strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(p.Value), "!important")), by, p.Important, ua}
 		at := len(all[p.Name])
 		for at > 0 && all[p.Name][at-1].important && !c.important {
 			at--
@@ -118,26 +119,23 @@ func doCSS(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.R
 	}
 	rules := func(all map[string][]claim, order *[]string, list cssRules, from string, keep func(string) bool) {
 		for _, m := range list {
-			if m.Rule.Origin == "user-agent" && only == "" {
-				continue // the browser's own defaults, unless one is asked about
-			}
 			by := m.Rule.SelectorList.Text
 			for _, q := range m.Rule.Media {
 				by += " @media " + q.Text
 			}
-			claims(all, order, m.Rule.Style, api.Clip(by, 160)+t.sheetLine(m.Rule.Style, m.Rule.Origin)+from, only, keep)
+			claims(all, order, m.Rule.Style, api.Clip(by, 160)+t.sheetLine(m.Rule.Style, m.Rule.Origin)+from, only, keep, m.Rule.Origin == "user-agent")
 		}
 	}
 	all, order := map[string][]claim{}, []string{}
 	any := func(string) bool { return true }
-	claims(all, &order, got.AttributesStyle, "an attribute", only, any)
+	claims(all, &order, got.AttributesStyle, "an attribute", only, any, false)
 	rules(all, &order, got.MatchedCSSRules, "", any)
-	claims(all, &order, got.InlineStyle, "its style attribute", only, any)
+	claims(all, &order, got.InlineStyle, "its style attribute", only, any, false)
 	for _, up := range got.Inherited { // the nearest ancestor that says something decides
 		mine, names := map[string][]claim{}, []string{}
 		free := func(p string) bool { return all[p] == nil && (inherited[p] || strings.HasPrefix(p, "--")) }
 		rules(mine, &names, up.MatchedCSSRules, ", inherited", free)
-		claims(mine, &names, up.InlineStyle, "a style attribute, inherited", only, free)
+		claims(mine, &names, up.InlineStyle, "a style attribute, inherited", only, free, false)
 		for _, p := range names {
 			all[p] = mine[p]
 			order = append(order, p)
@@ -147,6 +145,9 @@ func doCSS(ctx context.Context, s *session, o api.Options, _ *api.Call, r *api.R
 	var out []string
 	for _, p := range order {
 		list := all[p]
+		if only == "" && !slices.ContainsFunc(list, func(c claim) bool { return !c.ua }) {
+			continue // the browser's own defaults alone, unless one is asked about
+		}
 		win := list[len(list)-1]
 		line := p + ": " + api.Clip(win.value, 200)
 		if win.important {
@@ -190,5 +191,5 @@ func (t *tab) sheetLine(st cssStyle, origin string) string {
 	if i := strings.IndexAny(name, "?#"); i >= 0 {
 		name = name[:i]
 	}
-	return fmt.Sprintf("  %s:%d", api.FirstOf(api.Clip(name, 80), "the page"), st.Range.StartLine+1)
+	return fmt.Sprintf("  %s:%d", api.FirstOf(api.Clip(name, 80), "the page"), sh.line+st.Range.StartLine+1)
 }

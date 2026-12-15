@@ -45,7 +45,7 @@ var More = map[string]string{
 	"save":    "Click what starts the download first. Downloads are numbered from 1 in each session, in the order\nthey began. The folder must exist.",
 	"open":    "--allow limits the session for good: a later open can narrow the list, and only a person widens it. --local names ports of this machine its pages may call.\n--deny keeps hosts out; the word ads stands for well-known hosts of adverts, trackers and coin miners.\n--signed-in uses a sign-in a person chose to keep for that site.\nSome sites send an empty page or a robot check to a browser with no window: try --headed.",
 	"ask":     "It opens the console, unless one is open, and waits until the person hands the page back.\nWhat the pages logged and loaded while they drove is left out of log and net; reload to see it afresh.\nWith no words it waits for a person who is already driving.",
-	"snap":    "-i keeps only what can be acted on. --find keeps the lines holding the words.\n--changed prints only the lines that came (+) or went (-) since the last whole snap of this page.",
+	"snap":    "-i keeps only what can be acted on. --find keeps the lines holding the words.\n--changed prints only the lines that came (+), went (-) or moved (~) since the last whole snap of this page.",
 	"text":    "It includes the text of every visible frame. --find keeps the lines holding the words.",
 	"net":     "With a number it prints that response's body, and how it was encrypted.",
 	"drag":    "Both targets must be in the same frame's site. Elements with no ref can be named text:words.",

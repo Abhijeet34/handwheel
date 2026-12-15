@@ -282,9 +282,11 @@ func (t *tab) event(sid, method string, raw json.RawMessage) {
 			return
 		}
 		t.inflight[p.RequestID] = true
-		if kind := peopleCheck(p.Request.URL); kind != "" && p.Type == "Document" && t.checked != t.loader {
-			t.checked = t.loader
-			t.tell("this page has a check for people (%s), which handwheel does not answer; `handwheel ask` a person to do it", kind)
+		if p.Type == "Document" && t.checked != t.loader {
+			if kind := peopleCheck(p.Request.URL); kind != "" {
+				t.checked = t.loader
+				t.tell("this page has a check for people (%s); handwheel does not answer one. Many clear by themselves: `handwheel wait` for what lies behind it, and if it stays, `handwheel ask` a person to do it", kind)
+			}
 		}
 		if r := t.request(p.RequestID); r != nil && p.RedirectResponse != nil { // it goes on under the same number
 			r.status, r.end = p.RedirectResponse.Status, p.Timestamp

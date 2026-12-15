@@ -67,7 +67,7 @@ func (h *host) obey(ctx context.Context, s *session, o order) error {
 		s.take()
 		return nil
 	case "handback":
-		s.handback()
+		s.handback(ctx)
 		return nil
 	case "end":
 		h.end(s, "by you")
