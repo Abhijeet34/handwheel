@@ -82,14 +82,15 @@ const probe = `function (first, fill) {
 // drawn waits until what moves on the page has had the time to: its timers a turn, and the
 // page a new frame, as between two of them everything seems to be at rest. An animation about
 // to begin stands where it starts until the browser has taken it up, and for a frame more.
-// A page that draws nothing for a second, as a frame out of sight, is taken as it is.
+// After a second with no frame it is false if something is being animated, as the machine is
+// then slow to draw; a page where nothing is, as a frame out of sight, is taken as it is.
 const drawn = `function () {
   if (document.hidden) return true
   const after = (ms) => new Promise((done) => setTimeout(done, ms))
   const frame = () => new Promise((done) => requestAnimationFrame(done))
   const begins = document.getAnimations().filter((a) => a.pending).map((a) => a.ready.catch(() => {}))
   const turn = begins.length ? Promise.all(begins).then(frame).then(frame) : Promise.all([after(16), frame()])
-  return Promise.race([turn, after(1000)]).then(() => true)
+  return Promise.race([turn.then(() => true), after(1000).then(() => !document.getAnimations().some((a) => a.playState === 'running'))])
 }`
 
 type point struct{ x, y float64 }
@@ -105,7 +106,7 @@ func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point,
 	var why error
 	var moving time.Time // since when it has been seen to move
 	var last point
-	still, first := false, true
+	still, first, fresh := false, true, true // fresh: the page has been drawn since the last look
 	if pointForm.MatchString(target) {
 		return t.spot(ctx, target)
 	}
@@ -152,7 +153,7 @@ func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point,
 				if err == nil && p.I < len(q.Quads) {
 					c := q.Quads[p.I]
 					at := point{(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4}
-					moved := !still || math.Abs(at.x-last.x) >= 1 || math.Abs(at.y-last.y) >= 1
+					moved := !still || !fresh || math.Abs(at.x-last.x) >= 1 || math.Abs(at.y-last.y) >= 1
 					if !still || moving.IsZero() {
 						moving = time.Now()
 					}
@@ -191,7 +192,7 @@ func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point,
 		pause := rest(began)
 		if still {
 			pause = 0
-			if t.on(ctx, n, drawn, nil) != nil { // the next look says what is wrong
+			if t.on(ctx, n, drawn, &fresh) != nil { // the next look says what is wrong
 				pause = 16 * time.Millisecond
 			}
 		}
