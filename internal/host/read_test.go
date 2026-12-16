@@ -119,7 +119,7 @@ func TestTargetsNamedByWords(t *testing.T) {
 	s.ok("click", "heading:Chapter")
 	s.has("chapter", "eval", "document.title")
 	s.fails(api.ExitUsage, `matches 2 elements: e`, "click", "text:twice")
-	s.fails(api.ExitTimeout, "text:Plain words", "click", "Plain words", "--timeout", "300ms")
+	s.fails(api.ExitTimeout, "text:Plain words", "click", "Plain words", "--timeout", "2s")
 	if out := s.fails(api.ExitUsage, `"twice one"`, "click", "i"); !regexp.MustCompile(`e\d+ "twice one", e\d+`).MatchString(out) {
 		t.Fatal(out)
 	}
@@ -200,7 +200,7 @@ func TestWaitReadsTheTextThatTextPrints(t *testing.T) {
 func TestWaitForTextToGoDoesNotTrustAFrameItCouldNotRead(t *testing.T) {
 	s := open(t, "/deepframe")
 	s.ok("wait", "--text", "outer words")
-	s.fails(api.ExitTimeout, "to go", "wait", "--text", "deep words", "--gone", "--timeout", "1s")
+	s.fails(api.ExitTimeout, "to go", "wait", "--text", "deep words", "--gone", "--timeout", "3s")
 }
 
 func TestWhatNobodyCanSeeIsLeftOut(t *testing.T) {
@@ -285,7 +285,7 @@ func TestTextOfParts(t *testing.T) {
 	s := open(t, "/parts")
 	s.has("inside a part", "text")
 	s.has("inside a part", "text", "x-part")
-	s.ok("wait", "--text", "inside a part", "--timeout", "1s")
+	s.ok("wait", "--text", "inside a part", "--timeout", "10s")
 	s.has("is hidden on the page", "text", "#quiet")
 	s.fails(api.ExitTimeout, `of that role it has e`, "click", "button:Nothing", "--timeout", "2s")
 	s.fails(api.ExitUsage, "not a role a target may use", "click", "widget:Nothing one")

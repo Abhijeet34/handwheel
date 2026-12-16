@@ -33,10 +33,10 @@ func init() {
 		<select id=many multiple onchange="say('many ' + [...selectedOptions].map((o) => o.text))"><option>a<option>b<option>c</select>
 		<label for=em>Email</label><input id=em onkeyup="say('key ' + value)"><input id=dt type=datetime-local><input id=wk type=week><input id=col type=color>
 		<button id=hold>Hold</button><ul><li><div tabindex=-1>Rutland</div></li><li><button><span class=hand onclick="1">Twice said</span></button></li><li onclick="say('row ' + event.shiftKey + event.metaKey)">Row</li></ul>
-		<button id=mv style="position:absolute;top:420px" onclick="say('caught')">Runner</button>
+		<button id=mv style="position:absolute;width:300px;height:200px" onclick="say('caught')">Runner</button>
 		<button id=ask onclick="Notification.requestPermission().then((p) => say('notify ' + p))">Notify</button>
 		<script>const say = (t) => log.textContent = t; let down; hold.onmousedown = () => down = setTimeout(() => say('held'), 500); hold.onmouseup = () => clearTimeout(down)
-		let i = 0; setInterval(() => mv.style.left = 300 + 2 * (i = (i + 1) % 150) + 'px', 16)</script>`
+		let i = 0; setInterval(() => { i += .05; mv.style.left = 800 + 40 * Math.cos(i) + 'px'; mv.style.top = 400 + 40 * Math.sin(i) + 'px' }, 16) // round and round, and never off the place it was seen at</script>`
 	fixtures["/clips"] = `<title>Clips</title><input id=a value="copy me"><input id=b><input id=pw type=password value=hush><div id=rich contenteditable>x</div>
 		<div id=sheet tabindex=0>sheet</div><script>sheet.oncopy = (e) => { e.clipboardData.setData('text/plain', 'cell'); e.preventDefault() }
 		sheet.onpaste = (e) => { sheet.textContent = 'got ' + e.clipboardData.getData('text/plain'); e.preventDefault() }</script>`

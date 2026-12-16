@@ -170,7 +170,7 @@ func (t *tab) aimed(ctx context.Context, target string, fill bool) (node, point,
 						}
 						if why == "" {
 							if moved {
-								t.note("%s never came to rest, so it was taken as it moved", target)
+								t.note("%s never came to rest, so it was taken as it moved and may have been missed; look at what it did", target)
 							}
 							return n, at, nil
 						}

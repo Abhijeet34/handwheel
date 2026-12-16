@@ -22,7 +22,7 @@ func TestActionsWaitForTheirTarget(t *testing.T) {
 	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", "#b", "--timeout", "2s")
 	s.ok("open", site+"/")
 	s.fails(api.ExitTimeout, "disabled", "click", "#off", "--timeout", "2s")
-	s.fails(api.ExitTimeout, "nothing on the page matches", "click", "#nope", "--timeout", "300ms")
+	s.fails(api.ExitTimeout, "nothing on the page matches", "click", "#nope", "--timeout", "2s")
 }
 
 func TestForms(t *testing.T) {
@@ -71,7 +71,7 @@ func TestDragAndDrop(t *testing.T) {
 	s.has("slid", "eval", "document.title")
 	s.ok("click", "#after") // the button is up again
 	s.has("clicked", "eval", "document.title")
-	s.fails(api.ExitTimeout, "#nowhere", "drag", "#a", "#nowhere", "--timeout", "500ms")
+	s.fails(api.ExitTimeout, "#nowhere", "drag", "#a", "#nowhere", "--timeout", "2s")
 	s.ok("click", "#after")
 	// One given up after the press must not be what the next one meets.
 	s.fails(api.ExitTimeout, "not visible", "drag", "#a", "#hid", "--timeout", "3s") // a slow machine is to get as far as the press
@@ -81,7 +81,7 @@ func TestDragAndDrop(t *testing.T) {
 
 func TestACoverOverAnotherSitesFrameIsSeen(t *testing.T) {
 	s := open(t, "/coveredframe")
-	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", "button:Inner button", "--timeout", "1s")
+	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", "button:Inner button", "--timeout", "3s")
 	s.ok("eval", "cover.remove()")
 	s.ok("click", "button:Inner button")
 	s.has("pressed", "snap")
@@ -96,7 +96,7 @@ func TestACoverOverAFrameOfTheSameSiteIsSeen(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatal("want a button in each frame")
 	}
-	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", refs[0][1], "--timeout", "1s")
+	s.fails(api.ExitTimeout, "covered by <div#cover>", "click", refs[0][1], "--timeout", "3s")
 	if out := s.ok("tabs"); strings.Contains(out, `"cover"`) {
 		t.Fatal("the click landed on the cover")
 	}

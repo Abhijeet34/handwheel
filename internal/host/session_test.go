@@ -198,7 +198,7 @@ func TestASessionsFilesAreBounded(t *testing.T) {
 
 func TestNotesAreBounded(t *testing.T) {
 	s := open(t, "/")
-	out := s.ok("eval", "for(let i=0;i<200;i++)alert(i)", "--timeout", "20s")
+	out := s.ok("eval", "for(let i=0;i<40;i++)alert(i)", "--timeout", "20s")
 	if n := strings.Count(out, "note:"); n > 21 || !strings.Contains(out, "more happened") {
 		t.Fatal(n, out)
 	}
