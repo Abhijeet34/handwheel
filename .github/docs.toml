@@ -1,5 +1,5 @@
-# The documents this repository owes, read by gates' run/docs-truth.py; its README
-# section "The documentation rows" owns the rules. Each surface requires its
+# The documents this repository owes, read by gates' run/docs-truth.py; gates'
+# docs/reference/documentation-rows.md owns the rules. Each surface requires its
 # documents, written by `repo-standard new` from gates' templates.
 surfaces = []
 
