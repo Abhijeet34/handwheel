@@ -28,7 +28,7 @@ go build -trimpath -o handwheel ./cmd/handwheel
 `scripts/dist.sh v0.1.0` builds the release archives into `dist/`.
 A pushed tag such as `v0.1.0` does the same in CI and leaves a draft release for a person to publish.
 Before a tag, `gh workflow run ci.yml` runs the tests ten times on each system and stops at the first failure, which is a defect to fix, not a run to repeat.
-Run it once, when the commit to be tagged is final: it is 20 jobs, and a push is two.
+Run it once, when the commit to be tagged is final: it is 21 jobs, and a push is three.
 
 ## Test
 

@@ -22,8 +22,8 @@ concurrency:
   cancel-in-progress: true # a newer commit, or the long check of this one, makes a run needless
 
 jobs:
-  checks:
-    name: checks (${{ matrix.os }}, ${{ matrix.build }})
+  tests:
+    name: tests (${{ matrix.os }}, ${{ matrix.build }})
     strategy:
       # Before a tag one failure already decides it, so the rest are not run.
       fail-fast: ${{ inputs.runs != '' }}
@@ -60,3 +60,16 @@ jobs:
           code=$?
           grep -E -- '--- FAIL|_test\.go:[0-9]+:|^panic:|DATA RACE' "$RUNNER_TEMP/test.log" | head -40 | sed 's/^/::error::/'
           exit $code
+
+  # The one name the branch rules require. It runs even when a test job failed or was
+  # cancelled: a skipped required check would count as a pass.
+  checks:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every test job passed
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: test "$RESULT" = success
